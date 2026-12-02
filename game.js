@@ -9,10 +9,19 @@ const gameDialog = document.querySelector("#game-dialog");
 const dialogTitle = document.querySelector("#dialog-title");
 const dialogKicker = document.querySelector("#dialog-kicker");
 const dialogContent = document.querySelector("#dialog-content");
+const puzzleTitle = document.querySelector("#filament-puzzle-title");
+const puzzleInstructions = document.querySelector("#puzzle-instructions");
+const puzzleProgress = document.querySelector("#puzzle-progress");
+const puzzleFlow = document.querySelector("#puzzle-flow");
+const filamentSources = document.querySelector("#filament-sources");
+const pyrometerReceivers = document.querySelector("#pyrometer-receivers");
+const filamentFeedback = document.querySelector("#filament-feedback");
+const levelStatus = document.querySelector("#level-status");
 const settings = loadSettings();
 let motionEnabled = !settings.reduceMotion;
 let levelActive = false;
 let lastFrameTime = 0;
+let activePuzzle = null;
 const camera = { x: 0 };
 const pressedKeys = new Set();
 const movementKeys = new Set(["ArrowLeft", "KeyA", "ArrowRight", "KeyD"]);
@@ -35,6 +44,235 @@ const physicsConfig = {
   gravity: 1400,
   jumpSpeed: 640,
 };
+const filamentColors = {
+  red: { label: "RED", hex: "#ff5b63", glow: "rgba(255, 91, 99, 0.72)" },
+  blue: { label: "BLUE", hex: "#56b9ff", glow: "rgba(86, 185, 255, 0.72)" },
+  green: { label: "GREEN", hex: "#65e98b", glow: "rgba(101, 233, 139, 0.72)" },
+  yellow: { label: "YELLOW", hex: "#ffd15c", glow: "rgba(255, 209, 92, 0.72)" },
+};
+const filamentPuzzleLevels = {
+  1: {
+    title: "Pyrometer Array",
+    instructions: "Select a filament, then route it to the receiver with the matching color.",
+    filaments: ["red", "blue", "green", "yellow"],
+    receivers: [
+      { id: "receiver-01", label: "RECEIVER 01", color: "green" },
+      { id: "receiver-02", label: "RECEIVER 02", color: "yellow" },
+      { id: "receiver-03", label: "RECEIVER 03", color: "red" },
+      { id: "receiver-04", label: "RECEIVER 04", color: "blue" },
+    ],
+  },
+};
+
+function createFilamentPuzzle(config) {
+  const filamentSet = new Set(config.filaments);
+  const receiverSet = new Set(config.receivers.map((receiver) => receiver.color));
+  const receiverIdSet = new Set(config.receivers.map((receiver) => receiver.id));
+  const validConfig = config.filaments.length > 0
+    && filamentSet.size === config.filaments.length
+    && config.filaments.every((color) => Object.prototype.hasOwnProperty.call(filamentColors, color))
+    && receiverSet.size === config.receivers.length
+    && receiverIdSet.size === config.receivers.length
+    && config.receivers.every((receiver) => receiver.id && receiver.label && filamentSet.has(receiver.color))
+    && config.receivers.length === config.filaments.length;
+
+  if (!validConfig) throw new Error("Invalid filament puzzle configuration.");
+
+  return {
+    config,
+    selectedColor: null,
+    completedColors: new Set(),
+    connections: new Map(),
+    warningTimers: new Map(),
+    sourceButtons: new Map(),
+    receiverButtons: new Map(),
+  };
+}
+
+function createPuzzleLabel(tagName, className, text) {
+  const label = document.createElement(tagName);
+  label.className = className;
+  label.textContent = text;
+  return label;
+}
+
+function createFilamentButton(color) {
+  const definition = filamentColors[color];
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "filament-control filament-source";
+  button.dataset.filament = color;
+  button.dataset.state = "idle";
+  button.setAttribute("aria-label", `${definition.label} filament`);
+  button.setAttribute("aria-pressed", "false");
+  button.style.setProperty("--filament-color", definition.hex);
+  button.style.setProperty("--filament-glow", definition.glow);
+
+  const fiber = document.createElement("span");
+  fiber.className = "filament-fiber";
+  fiber.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.className = "puzzle-control-label";
+  label.append(
+    createPuzzleLabel("strong", "", definition.label),
+    createPuzzleLabel("small", "", "FILAMENT")
+  );
+  button.append(fiber, label);
+  return button;
+}
+
+function createReceiverButton(receiver) {
+  const definition = filamentColors[receiver.color];
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "filament-control pyrometer-receiver";
+  button.dataset.receiver = receiver.id;
+  button.dataset.state = "idle";
+  button.setAttribute("aria-label", `${receiver.label}, ${definition.label} receiver`);
+  button.style.setProperty("--filament-color", definition.hex);
+  button.style.setProperty("--filament-glow", definition.glow);
+
+  const sensor = document.createElement("span");
+  sensor.className = "receiver-sensor";
+  sensor.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.className = "puzzle-control-label";
+  label.append(
+    createPuzzleLabel("strong", "", definition.label),
+    createPuzzleLabel("small", "", receiver.label)
+  );
+  const indicator = document.createElement("span");
+  indicator.className = "receiver-indicator";
+  indicator.setAttribute("aria-hidden", "true");
+  button.append(sensor, label, indicator);
+  return button;
+}
+
+function renderFilamentPuzzle(puzzle) {
+  puzzleTitle.textContent = puzzle.config.title;
+  puzzleInstructions.textContent = puzzle.config.instructions;
+  filamentSources.replaceChildren();
+  pyrometerReceivers.replaceChildren();
+  puzzleFlow.replaceChildren();
+  puzzle.sourceButtons.clear();
+  puzzle.receiverButtons.clear();
+  puzzleFlow.style.setProperty("--filament-count", puzzle.config.filaments.length);
+
+  for (const color of puzzle.config.filaments) {
+    const button = createFilamentButton(color);
+    puzzle.sourceButtons.set(color, button);
+    filamentSources.append(button);
+    puzzleFlow.append(createPuzzleLabel("span", "", "›"));
+  }
+  for (const receiver of puzzle.config.receivers) {
+    const button = createReceiverButton(receiver);
+    puzzle.receiverButtons.set(receiver.id, button);
+    pyrometerReceivers.append(button);
+  }
+
+  filamentFeedback.dataset.state = "idle";
+  filamentFeedback.textContent = "Select a filament to begin matching.";
+  updateFilamentPuzzleDisplay(puzzle);
+}
+
+function updateFilamentPuzzleDisplay(puzzle) {
+  for (const [color, button] of puzzle.sourceButtons) {
+    const connected = puzzle.completedColors.has(color);
+    const selected = puzzle.selectedColor === color;
+    button.disabled = connected;
+    button.dataset.state = connected ? "active" : selected ? "selected" : "idle";
+    button.setAttribute("aria-pressed", String(selected));
+  }
+
+  for (const receiver of puzzle.config.receivers) {
+    const button = puzzle.receiverButtons.get(receiver.id);
+    const connected = puzzle.connections.has(receiver.id);
+    button.disabled = connected;
+    if (connected) button.dataset.state = "active";
+    else if (button.dataset.state !== "warning") button.dataset.state = "idle";
+  }
+
+  puzzleProgress.textContent = `${puzzle.completedColors.size} / ${puzzle.config.filaments.length}`;
+  puzzleProgress.setAttribute(
+    "aria-label",
+    `${puzzle.completedColors.size} of ${puzzle.config.filaments.length} circuits activated`
+  );
+}
+
+function selectFilament(color) {
+  if (!activePuzzle || activePuzzle.completedColors.has(color)) return;
+  activePuzzle.selectedColor = activePuzzle.selectedColor === color ? null : color;
+  updateFilamentPuzzleDisplay(activePuzzle);
+
+  if (activePuzzle.selectedColor) {
+    filamentFeedback.dataset.state = "idle";
+    filamentFeedback.textContent = `${filamentColors[color].label} filament selected. Choose its matching receiver.`;
+  } else {
+    filamentFeedback.dataset.state = "idle";
+    filamentFeedback.textContent = "Filament selection cleared.";
+  }
+}
+
+function routeFilament(receiverId) {
+  if (!activePuzzle) return;
+  const receiver = activePuzzle.config.receivers.find((item) => item.id === receiverId);
+  if (!receiver || activePuzzle.connections.has(receiverId)) return;
+  if (!activePuzzle.selectedColor) {
+    filamentFeedback.dataset.state = "warning";
+    filamentFeedback.textContent = "Select a filament before choosing a receiver.";
+    return;
+  }
+
+  const color = activePuzzle.selectedColor;
+  const receiverButton = activePuzzle.receiverButtons.get(receiverId);
+  if (receiver.color !== color) {
+    receiverButton.dataset.state = "warning";
+    filamentFeedback.dataset.state = "warning";
+    filamentFeedback.textContent = `${filamentColors[color].label} filament rejected. This receiver requires ${filamentColors[receiver.color].label}.`;
+    clearTimeout(activePuzzle.warningTimers.get(receiverId));
+    const puzzle = activePuzzle;
+    const timer = setTimeout(() => {
+      if (activePuzzle === puzzle && receiverButton.dataset.state === "warning") {
+        receiverButton.dataset.state = "idle";
+      }
+      puzzle.warningTimers.delete(receiverId);
+    }, 850);
+    activePuzzle.warningTimers.set(receiverId, timer);
+    return;
+  }
+
+  activePuzzle.completedColors.add(color);
+  activePuzzle.connections.set(receiverId, color);
+  activePuzzle.selectedColor = null;
+  clearTimeout(activePuzzle.warningTimers.get(receiverId));
+  updateFilamentPuzzleDisplay(activePuzzle);
+
+  const completed = activePuzzle.completedColors.size;
+  const total = activePuzzle.config.filaments.length;
+  if (completed === total) {
+    filamentFeedback.dataset.state = "success";
+    filamentFeedback.textContent = "MATCH CONFIRMED // PYROMETER ARRAY ONLINE";
+    levelStatus.textContent = `All ${total} filament circuits are active.`;
+  } else {
+    filamentFeedback.dataset.state = "success";
+    filamentFeedback.textContent = `${filamentColors[color].label} matched. Circuit active (${completed}/${total}).`;
+    levelStatus.textContent = `${completed} of ${total} filament circuits active.`;
+  }
+}
+
+function handleFilamentPuzzleClick(event) {
+  if (!activePuzzle || !(event.target instanceof Element)) return;
+  const sourceButton = event.target.closest("[data-filament]");
+  if (sourceButton && filamentSources.contains(sourceButton)) {
+    selectFilament(sourceButton.dataset.filament);
+    return;
+  }
+
+  const receiverButton = event.target.closest("[data-receiver]");
+  if (receiverButton && pyrometerReceivers.contains(receiverButton)) {
+    routeFilament(receiverButton.dataset.receiver);
+  }
+}
 
 function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
@@ -912,6 +1150,7 @@ function updatePlayer(delta, width, height) {
 
 function handlePlayerKeyDown(event) {
   if (!levelActive) return;
+  if (event.target instanceof Element && event.target.closest("#filament-puzzle button")) return;
   if (movementKeys.has(event.code) || jumpKeys.has(event.code)) event.preventDefault();
 
   if (jumpKeys.has(event.code) && !pressedKeys.has(event.code) && player.grounded) {
@@ -1030,7 +1269,7 @@ function openHelp() {
       <li><strong>Continue</strong> returns to your latest locally saved level.</li>
       <li>Adjust motion and contrast from <strong>Settings</strong>.</li>
     </ol>
-    <p class="dialog-note">The first level is initialized. Puzzle objectives will be added in a later build.</p>`
+    <p class="dialog-note">In the pyrometer puzzle, select a glowing filament and route it to the receiver with the same color. Restore all four circuits.</p>`
   );
 }
 
@@ -1046,7 +1285,8 @@ function openMissionIntro() {
 }
 
 function startLevel(level, isContinue = false) {
-  if (level !== 1) return;
+  const puzzleConfig = filamentPuzzleLevels[level];
+  if (!puzzleConfig) return;
 
   try {
     localStorage.setItem("cryogenic-level", String(level));
@@ -1055,6 +1295,8 @@ function startLevel(level, isContinue = false) {
   }
 
   gameDialog.close();
+  activePuzzle = createFilamentPuzzle(puzzleConfig);
+  renderFilamentPuzzle(activePuzzle);
   levelActive = true;
   gameApp.classList.add("is-playing");
   pressedKeys.clear();
@@ -1143,6 +1385,8 @@ document.addEventListener("click", (event) => {
   const actionButton = event.target.closest("[data-action]");
   if (actionButton) handleMenuAction(actionButton);
 });
+
+document.querySelector("#filament-board").addEventListener("click", handleFilamentPuzzleClick);
 
 document.addEventListener("change", (event) => {
   const settingInput = event.target.closest("[data-setting]");
