@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#071116" />
+    <meta name="description" content="Enter the frozen depths of Cryogenic Storage Vaults." />
+    <title>Cryogenic Storage Vaults</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Rajdhani:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script src="game.js" defer></script>
+  </head>
+  <body>
+    <main id="game-app" class="game-app">
+      <canvas
+        id="game-canvas"
+        role="img"
+        aria-label="Animated view of the cryogenic storage facility"
+        tabindex="-1"
+      >
+        Your browser does not support HTML Canvas.
+      </canvas>
+      <div class="menu-backdrop" aria-hidden="true"></div>
+
+      <header class="menu-topbar">
+        <a class="menu-brand" href="#" aria-label="Cryogenic Storage Vaults main menu">
+          <span class="brand-mark" aria-hidden="true">CV</span>
+          <span class="brand-name">CRYOGENIC <strong>STORAGE VAULTS</strong></span>
+        </a>
+        <div class="facility-status">
+          <span class="status-light" aria-hidden="true"></span>
+          <span>FACILITY 09</span>
+          <span class="status-divider">/</span>
+          <span>LOCAL SYSTEM</span>
+        </div>
+      </header>
+
+      <section id="main-menu" class="menu-main" aria-labelledby="game-title">
+        <div class="menu-intro">
+          <p class="menu-eyebrow"><span></span> NORTH WING // STORAGE COMPLEX</p>
+          <h1 id="game-title" class="menu-title">
+            CRYOGENIC<br />
+            <span>STORAGE VAULTS</span>
+          </h1>
+          <p class="menu-subtitle">Some things are buried for a reason.</p>
+          <div class="menu-coordinates" aria-label="Facility coordinates">
+            <span>SECTOR <strong>01</strong></span>
+            <span class="coordinate-rule"></span>
+            <span>−184.6°C <strong>NOMINAL</strong></span>
+          </div>
+        </div>
+
+        <aside class="menu-panel" aria-label="Main menu options">
+          <div class="panel-heading">
+            <span class="panel-indicator" aria-hidden="true"></span>
+            <span>MAIN TERMINAL</span>
+            <span class="panel-version">CV // 01</span>
+          </div>
+          <nav class="menu-actions" aria-label="Main menu">
+            <button class="menu-action menu-action-primary" type="button" data-action="play">
+              <span class="action-index" aria-hidden="true">01</span>
+              <span class="action-label">Play Game</span>
+              <span class="action-arrow" aria-hidden="true">&#8594;</span>
+            </button>
+            <button class="menu-action" type="button" data-action="continue">
+              <span class="action-index" aria-hidden="true">02</span>
+              <span class="action-label">Continue</span>
+              <span class="action-arrow" aria-hidden="true">&#8594;</span>
+            </button>
+            <button class="menu-action" type="button" data-action="levels">
+              <span class="action-index" aria-hidden="true">03</span>
+              <span class="action-label">Level Selection</span>
+              <span class="action-arrow" aria-hidden="true">&#8594;</span>
+            </button>
+            <button class="menu-action" type="button" data-action="settings">
+              <span class="action-index" aria-hidden="true">04</span>
+              <span class="action-label">Settings</span>
+              <span class="action-arrow" aria-hidden="true">&#8594;</span>
+            </button>
+            <button class="menu-action" type="button" data-action="help">
+              <span class="action-index" aria-hidden="true">05</span>
+              <span class="action-label">How to Play</span>
+              <span class="action-arrow" aria-hidden="true">&#8594;</span>
+            </button>
+            <button class="menu-action menu-action-exit" type="button" data-action="exit">
+              <span class="action-index" aria-hidden="true">06</span>
+              <span class="action-label">Exit</span>
+              <span class="action-arrow" aria-hidden="true">&#8599;</span>
+            </button>
+          </nav>
+          <p class="panel-footnote">SELECT AN OPERATION <span>●</span></p>
+        </aside>
+      </section>
+
+      <section id="mission-view" class="mission-view" aria-labelledby="mission-title" hidden>
+        <div class="mission-layout">
+          <p class="mission-kicker"><span></span> RECOVERED TRANSMISSION // 06:12</p>
+          <h2 id="mission-title" class="mission-title">THE LAST<br /><span>SIGNAL</span></h2>
+          <div class="mission-story">
+            <p>Six winters after its crew vanished, Facility 09 has begun transmitting again.</p>
+            <p>Behind the frost, experimental energy cores are still alive. Their filaments have bled to colorless strands; every kiln zone is frozen below ignition.</p>
+            <p>Restore the colors. Regulate the kilns. Something inside is answering the signal.</p>
+          </div>
+          <div class="mission-actions">
+            <button class="mission-start" type="button" data-action="start-mission">
+              <span aria-hidden="true">01</span>
+              <strong>Start Mission</strong>
+              <span class="mission-arrow" aria-hidden="true">&#8594;</span>
+            </button>
+            <p>MISSION 01 <span>//</span> CRYO BAY A</p>
+          </div>
+          <button class="back-button mission-back" type="button" data-action="menu">
+            <span aria-hidden="true">&#8592;</span> Return to Main Menu
+          </button>
+        </div>
+      </section>
+
+      <section id="level-view" class="level-view" aria-labelledby="level-title" hidden>
+        <div class="level-topline">
+          <p class="menu-eyebrow"><span></span> LEVEL 01 // NORTH WING</p>
+          <button class="back-button" type="button" data-action="menu">
+            <span aria-hidden="true">&#8592;</span> Main Menu
+          </button>
+        </div>
+        <div class="level-content">
+          <p class="level-kicker">CRYO BAY A <span>/</span> INITIALIZATION COMPLETE</p>
+          <h2 id="level-title">The Quiet Below</h2>
+          <div class="level-objective">
+            <span class="objective-marker" aria-hidden="true"></span>
+            <div>
+              <p class="menu-eyebrow">CURRENT OBJECTIVE</p>
+              <p>Investigate the cryogenic storage bay.</p>
+            </div>
+          </div>
+          <p id="level-status" class="level-status" role="status">Level 01 is ready.</p>
+          <p class="control-hint"><span>MOVE</span> <kbd>A</kbd>/<kbd>D</kbd> <span>OR</span> <kbd>&#8592;</kbd>/<kbd>&#8594;</kbd> <span>JUMP</span> <kbd>SPACE</kbd> / <kbd>W</kbd> / <kbd>&#8593;</kbd></p>
+        </div>
+        <div class="level-footer">
+          <span>FACILITY 09 <strong>//</strong> SECTOR 01</span>
+          <span>ENVIRONMENTAL SYSTEMS <strong>STANDBY</strong></span>
+        </div>
+      </section>
+
+      <section id="exit-view" class="exit-view" aria-labelledby="exit-title" hidden>
+        <p class="menu-eyebrow"><span></span> SESSION TERMINATED</p>
+        <h2 id="exit-title">Transmission ended.</h2>
+        <p>You may now close this browser tab.</p>
+        <button class="back-button" type="button" data-action="menu">Return to Main Menu</button>
+      </section>
+
+      <footer class="menu-footer">
+        <span>DEEP STORAGE DIVISION</span>
+        <span>KEEP THE COLD IN.</span>
+      </footer>
+
+      <dialog id="game-dialog" class="game-dialog" aria-labelledby="dialog-title">
+        <div class="dialog-frame">
+          <header class="dialog-heading">
+            <div>
+              <p id="dialog-kicker" class="menu-eyebrow"><span></span> FACILITY 09</p>
+              <h2 id="dialog-title">System Panel</h2>
+            </div>
+            <button class="dialog-close" type="button" data-action="close-panel" aria-label="Close panel">&#215;</button>
+          </header>
+          <div id="dialog-content" class="dialog-content"></div>
+        </div>
+      </dialog>
+    </main>
+  </body>
+</html>

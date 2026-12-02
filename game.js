@@ -1,0 +1,1127 @@
+const canvas = document.querySelector("#game-canvas");
+const context = canvas.getContext("2d");
+const gameApp = document.querySelector("#game-app");
+const mainMenu = document.querySelector("#main-menu");
+const levelView = document.querySelector("#level-view");
+const missionView = document.querySelector("#mission-view");
+const exitView = document.querySelector("#exit-view");
+const gameDialog = document.querySelector("#game-dialog");
+const dialogTitle = document.querySelector("#dialog-title");
+const dialogKicker = document.querySelector("#dialog-kicker");
+const dialogContent = document.querySelector("#dialog-content");
+const settings = loadSettings();
+let motionEnabled = !settings.reduceMotion;
+let levelActive = false;
+let lastFrameTime = 0;
+const pressedKeys = new Set();
+const movementKeys = new Set(["ArrowLeft", "KeyA", "ArrowRight", "KeyD"]);
+const jumpKeys = new Set(["Space", "ArrowUp", "KeyW"]);
+const player = {
+  x: 0,
+  y: 0,
+  width: 46,
+  height: 68,
+  velocityX: 0,
+  velocityY: 0,
+  facing: 1,
+  grounded: true,
+  animationTime: 0,
+};
+const physicsConfig = {
+  horizontalAcceleration: 1600,
+  horizontalFriction: 1900,
+  maximumHorizontalSpeed: 300,
+  gravity: 1400,
+  jumpSpeed: 640,
+};
+
+function resizeCanvas() {
+  const bounds = canvas.getBoundingClientRect();
+  const pixelRatio = window.devicePixelRatio || 1;
+
+  canvas.width = Math.round(bounds.width * pixelRatio);
+  canvas.height = Math.round(bounds.height * pixelRatio);
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+  drawVaultScene(context, bounds.width, bounds.height);
+}
+
+function drawVaultScene(ctx, width, height, timestamp = 0) {
+  if (levelActive) {
+    drawSideScrollingLevel(ctx, width, height, timestamp);
+    drawWalkways(ctx, width, height);
+    drawPlayer(ctx, timestamp);
+    return;
+  }
+
+  const horizon = height * 0.68;
+  const centerX = width * 0.5;
+  const unit = Math.min(width, height);
+
+  const background = ctx.createLinearGradient(0, 0, 0, height);
+  background.addColorStop(0, "#102a38");
+  background.addColorStop(0.58, "#0b202d");
+  background.addColorStop(1, "#07131c");
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height);
+
+  drawWallPanels(ctx, width, horizon, unit);
+  drawEnergyPipes(ctx, width, horizon, unit);
+  drawFrost(ctx, width, horizon, unit);
+  drawCryoChamber(ctx, width * 0.19, horizon, unit, "POD 01");
+  drawCryoChamber(ctx, width * 0.81, horizon, unit, "POD 02");
+  drawVaultDoor(ctx, centerX, horizon, unit);
+  drawFloor(ctx, width, height, horizon);
+  drawMachinery(ctx, width, height, horizon, unit);
+  drawIceParticles(ctx, width, height, timestamp);
+}
+
+function drawSideScrollingLevel(ctx, width, height, timestamp) {
+  const floorY = height * 0.7;
+  const unit = Math.min(width, height);
+  const background = ctx.createLinearGradient(0, 0, 0, height);
+  background.addColorStop(0, "#0c2533");
+  background.addColorStop(0.58, "#102b38");
+  background.addColorStop(1, "#07131c");
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height);
+
+  drawSideWallPanels(ctx, width, height, player.x * 0.06);
+  drawSideMachinery(ctx, width, height, player.x * 0.12);
+  drawSideCryoChambers(ctx, width, height, player.x * 0.2);
+  drawSidePipes(ctx, width, height, player.x * 0.27);
+  drawSideStorageContainers(ctx, width, floorY, player.x * 0.34);
+  drawFrost(ctx, width, floorY, unit);
+  drawSideMetalFloor(ctx, width, height, floorY);
+  drawIceParticles(ctx, width, height, timestamp);
+}
+
+function drawSideWallPanels(ctx, width, height, parallaxOffset) {
+  const panelWidth = Math.max(130, Math.min(210, width * 0.17));
+  const offset = parallaxOffset % panelWidth;
+
+  for (let panelIndex = -1; panelIndex < Math.ceil(width / panelWidth) + 1; panelIndex += 1) {
+    const panelX = panelIndex * panelWidth - offset;
+    ctx.fillStyle = panelIndex % 2 === 0 ? "#102b38" : "#0c222f";
+    ctx.fillRect(panelX, 0, panelWidth - 2, height * 0.7);
+    ctx.strokeStyle = "rgba(157, 202, 215, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(panelX + 8, 12, panelWidth - 18, height * 0.66);
+
+    ctx.fillStyle = "rgba(151, 196, 209, 0.45)";
+    ctx.fillRect(panelX + 14, height * 0.08, 3, 3);
+    ctx.fillRect(panelX + panelWidth - 20, height * 0.08, 3, 3);
+
+    ctx.strokeStyle = "rgba(154, 224, 238, 0.22)";
+    ctx.beginPath();
+    ctx.moveTo(panelX + panelWidth * 0.22, height * 0.36);
+    ctx.lineTo(panelX + panelWidth * 0.29, height * 0.41);
+    ctx.lineTo(panelX + panelWidth * 0.25, height * 0.46);
+    ctx.moveTo(panelX + panelWidth * 0.76, height * 0.28);
+    ctx.lineTo(panelX + panelWidth * 0.7, height * 0.33);
+    ctx.lineTo(panelX + panelWidth * 0.75, height * 0.38);
+    ctx.stroke();
+  }
+
+  const coldGlow = ctx.createLinearGradient(0, 0, width, height * 0.6);
+  coldGlow.addColorStop(0, "rgba(84, 191, 219, 0.04)");
+  coldGlow.addColorStop(0.52, "rgba(62, 184, 211, 0.12)");
+  coldGlow.addColorStop(1, "rgba(8, 23, 33, 0.02)");
+  ctx.fillStyle = coldGlow;
+  ctx.fillRect(0, 0, width, height * 0.7);
+}
+
+function drawSideMachinery(ctx, width, height, parallaxOffset) {
+  const spacing = Math.max(220, width * 0.34);
+  const machineWidth = Math.max(92, width * 0.15);
+  const offset = parallaxOffset % spacing;
+
+  for (let machineIndex = -1; machineIndex < Math.ceil(width / spacing) + 1; machineIndex += 1) {
+    const machineX = machineIndex * spacing + width * 0.11 - offset;
+    const machineY = height * 0.39;
+    const machineHeight = height * 0.16;
+
+    ctx.fillStyle = "rgba(4, 17, 26, 0.78)";
+    drawRoundRect(ctx, machineX, machineY, machineWidth, machineHeight, 5);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(138, 187, 200, 0.4)";
+    ctx.lineWidth = 2;
+    drawRoundRect(ctx, machineX, machineY, machineWidth, machineHeight, 5);
+    ctx.stroke();
+
+    ctx.fillStyle = "#1c3947";
+    ctx.fillRect(machineX + 9, machineY + 10, machineWidth - 18, machineHeight * 0.48);
+    ctx.fillStyle = "rgba(63, 206, 232, 0.35)";
+    ctx.fillRect(machineX + 13, machineY + 14, machineWidth - 26, 3);
+
+    for (let ventIndex = 0; ventIndex < 4; ventIndex += 1) {
+      ctx.fillStyle = "rgba(151, 187, 195, 0.45)";
+      ctx.fillRect(machineX + 12 + ventIndex * 12, machineY + machineHeight * 0.74, 7, 2);
+    }
+
+    ctx.fillStyle = machineIndex % 2 === 0 ? "#5fe5f2" : "#e5ad68";
+    ctx.fillRect(machineX + machineWidth - 14, machineY + machineHeight - 14, 4, 4);
+  }
+}
+
+function drawSideCryoChambers(ctx, width, height, parallaxOffset) {
+  const spacing = Math.max(150, width * 0.37);
+  const chamberWidth = Math.max(56, Math.min(112, width * 0.12));
+  const chamberHeight = height * 0.42;
+  const offset = parallaxOffset % spacing;
+
+  for (let chamberIndex = -1; chamberIndex < Math.ceil(width / spacing) + 1; chamberIndex += 1) {
+    const chamberX = chamberIndex * spacing + width * 0.14 - offset;
+    drawSideCryoChamber(ctx, chamberX, height * 0.14, chamberWidth, chamberHeight, chamberIndex);
+  }
+}
+
+function drawSideCryoChamber(ctx, x, y, width, height, chamberIndex) {
+  const centerX = x + width / 2;
+  const radius = width * 0.22;
+  const glow = ctx.createRadialGradient(centerX, y + height * 0.48, 0, centerX, y + height * 0.48, width * 1.15);
+  glow.addColorStop(0, "rgba(64, 217, 240, 0.2)");
+  glow.addColorStop(1, "rgba(64, 217, 240, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(x - width * 0.7, y, width * 2.4, height);
+
+  const casing = ctx.createLinearGradient(x, 0, x + width, 0);
+  casing.addColorStop(0, "#617b84");
+  casing.addColorStop(0.18, "#263f4c");
+  casing.addColorStop(0.82, "#172f3d");
+  casing.addColorStop(1, "#789097");
+  ctx.fillStyle = casing;
+  drawRoundRect(ctx, x, y, width, height, radius);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(207, 238, 242, 0.7)";
+  ctx.lineWidth = 1.5;
+  drawRoundRect(ctx, x, y, width, height, radius);
+  ctx.stroke();
+
+  const glassX = x + width * 0.14;
+  const glassY = y + height * 0.08;
+  const glassWidth = width * 0.72;
+  const glassHeight = height * 0.75;
+  const glass = ctx.createLinearGradient(glassX, glassY, glassX + glassWidth, glassY + glassHeight);
+  glass.addColorStop(0, "rgba(55, 168, 197, 0.78)");
+  glass.addColorStop(0.55, "rgba(12, 64, 89, 0.92)");
+  glass.addColorStop(1, "rgba(8, 33, 51, 0.96)");
+  ctx.fillStyle = glass;
+  drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
+  ctx.fill();
+
+  const core = ctx.createRadialGradient(centerX, glassY + glassHeight * 0.52, 1, centerX, glassY + glassHeight * 0.52, glassWidth * 0.58);
+  core.addColorStop(0, "rgba(171, 251, 255, 0.96)");
+  core.addColorStop(0.3, "rgba(51, 200, 232, 0.58)");
+  core.addColorStop(1, "rgba(25, 115, 150, 0)");
+  ctx.fillStyle = core;
+  drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(210, 243, 246, 0.56)";
+  ctx.lineWidth = 1;
+  for (let bandIndex = 1; bandIndex < 5; bandIndex += 1) {
+    const bandY = glassY + (glassHeight * bandIndex) / 5;
+    ctx.beginPath();
+    ctx.moveTo(glassX + 2, bandY);
+    ctx.lineTo(glassX + glassWidth - 2, bandY);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#859ca3";
+  ctx.fillRect(x + width * 0.25, y + height * 0.88, width * 0.5, height * 0.06);
+  ctx.fillStyle = "#62edf3";
+  ctx.fillRect(x + width * 0.78, y + height * 0.83, 3, 4);
+  ctx.fillStyle = "rgba(221, 245, 248, 0.76)";
+  ctx.font = `${Math.max(7, width * 0.11)}px monospace`;
+  ctx.textAlign = "center";
+  ctx.fillText(`CORE 0${Math.abs(chamberIndex) + 1}`, centerX, y - 7);
+}
+
+function drawSidePipes(ctx, width, height, parallaxOffset) {
+  const pipeRows = [height * 0.11, height * 0.62];
+  const shift = parallaxOffset % Math.max(160, width * 0.24);
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.shadowColor = "rgba(54, 222, 245, 0.86)";
+  ctx.shadowBlur = 12;
+  ctx.strokeStyle = "rgba(43, 192, 221, 0.62)";
+  ctx.lineWidth = Math.max(6, Math.min(13, width * 0.012));
+  ctx.beginPath();
+  for (const pipeY of pipeRows) {
+    ctx.moveTo(0, pipeY);
+    ctx.lineTo(width, pipeY);
+  }
+  for (let dropIndex = -1; dropIndex < 6; dropIndex += 1) {
+    const pipeX = dropIndex * width * 0.24 + width * 0.12 - shift;
+    ctx.moveTo(pipeX, pipeRows[0]);
+    ctx.lineTo(pipeX, pipeRows[1]);
+  }
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "#405d68";
+  ctx.lineWidth = Math.max(4, Math.min(9, width * 0.008));
+  ctx.stroke();
+  ctx.strokeStyle = "#74eafa";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSideStorageContainers(ctx, width, floorY, parallaxOffset) {
+  const spacing = Math.max(200, width * 0.46);
+  const containerWidth = Math.max(92, Math.min(194, width * 0.16));
+  const containerHeight = floorY * 0.17;
+  const offset = parallaxOffset % spacing;
+
+  for (let containerIndex = -1; containerIndex < Math.ceil(width / spacing) + 1; containerIndex += 1) {
+    const containerX = containerIndex * spacing + width * 0.02 - offset;
+    const containerY = floorY - containerHeight;
+    const panelInset = containerWidth * 0.12;
+    ctx.fillStyle = "#263f4b";
+    ctx.fillRect(containerX, containerY, containerWidth, containerHeight);
+    ctx.strokeStyle = "rgba(175, 217, 226, 0.62)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(containerX, containerY, containerWidth, containerHeight);
+
+    ctx.fillStyle = "#132c38";
+    ctx.fillRect(containerX + panelInset, containerY + 9, containerWidth - panelInset * 2, containerHeight * 0.55);
+    ctx.strokeStyle = "rgba(123, 194, 210, 0.4)";
+    ctx.strokeRect(containerX + panelInset, containerY + 9, containerWidth - panelInset * 2, containerHeight * 0.55);
+    ctx.fillStyle = "rgba(89, 219, 239, 0.52)";
+    ctx.fillRect(containerX + panelInset + 7, containerY + 16, containerWidth * 0.32, 3);
+
+    for (let ventIndex = 0; ventIndex < 4; ventIndex += 1) {
+      ctx.fillStyle = "rgba(171, 199, 205, 0.65)";
+      ctx.fillRect(containerX + panelInset + ventIndex * 9, containerY + containerHeight * 0.78, 6, 2);
+    }
+    ctx.fillStyle = containerIndex % 2 === 0 ? "#67e5ee" : "#e7b46b";
+    ctx.fillRect(containerX + containerWidth - 11, containerY + containerHeight - 12, 4, 4);
+  }
+}
+
+function drawSideMetalFloor(ctx, width, height, floorY) {
+  const floor = ctx.createLinearGradient(0, floorY, 0, height);
+  floor.addColorStop(0, "#1b3945");
+  floor.addColorStop(0.12, "#112832");
+  floor.addColorStop(1, "#07131b");
+  ctx.fillStyle = floor;
+  ctx.fillRect(0, floorY, width, height - floorY);
+
+  ctx.fillStyle = "rgba(102, 228, 239, 0.68)";
+  ctx.fillRect(0, floorY, width, 2);
+  ctx.strokeStyle = "rgba(135, 192, 205, 0.2)";
+  ctx.lineWidth = 1;
+
+  for (let seamY = 1; seamY <= 3; seamY += 1) {
+    const lineY = floorY + ((height - floorY) * seamY) / 4;
+    ctx.beginPath();
+    ctx.moveTo(0, lineY);
+    ctx.lineTo(width, lineY);
+    ctx.stroke();
+  }
+  for (let plateIndex = 1; plateIndex < Math.ceil(width / 110); plateIndex += 1) {
+    const plateX = plateIndex * 110;
+    ctx.beginPath();
+    ctx.moveTo(plateX, floorY + 8);
+    ctx.lineTo(plateX, height);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(185, 218, 223, 0.48)";
+    ctx.fillRect(plateX - 2, floorY + 12, 3, 3);
+  }
+}
+
+function drawWallPanels(ctx, width, horizon, unit) {
+  const panelWidth = width * 0.19;
+  const glow = ctx.createLinearGradient(0, 0, width, 0);
+  glow.addColorStop(0, "rgba(83, 169, 163, 0.02)");
+  glow.addColorStop(0.5, "rgba(103, 207, 194, 0.13)");
+  glow.addColorStop(1, "rgba(83, 169, 163, 0.02)");
+
+  ctx.fillStyle = "#0a171c";
+  ctx.fillRect(0, 0, width, horizon);
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, horizon * 0.16, width, horizon * 0.67);
+
+  for (let side = 0; side < 2; side += 1) {
+    const x = side === 0 ? 0 : width - panelWidth;
+    ctx.fillStyle = side === 0 ? "#0c1a1e" : "#0d1b20";
+    ctx.fillRect(x, 0, panelWidth, horizon);
+    ctx.strokeStyle = "rgba(134, 194, 185, 0.13)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 12, 18, panelWidth - 24, horizon * 0.68);
+
+    const lightX = side === 0 ? panelWidth - 18 : width - panelWidth + 17;
+    ctx.fillStyle = "rgba(130, 231, 217, 0.58)";
+    ctx.fillRect(lightX, horizon * 0.19, 2, horizon * 0.34);
+    ctx.fillStyle = "rgba(130, 231, 217, 0.08)";
+    ctx.fillRect(lightX - 5, horizon * 0.19, 12, horizon * 0.34);
+  }
+
+  ctx.fillStyle = "rgba(152, 225, 213, 0.48)";
+  ctx.fillRect(width * 0.5 - unit * 0.09, horizon * 0.13, unit * 0.18, 2);
+}
+
+function drawEnergyPipes(ctx, width, horizon, unit) {
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.shadowColor = "#39d8ef";
+  ctx.shadowBlur = 12;
+  ctx.strokeStyle = "rgba(51, 202, 228, 0.45)";
+  ctx.lineWidth = Math.max(5, unit * 0.018);
+  ctx.beginPath();
+  ctx.moveTo(width * 0.07, horizon * 0.18);
+  ctx.lineTo(width * 0.93, horizon * 0.18);
+  ctx.moveTo(width * 0.12, horizon * 0.18);
+  ctx.lineTo(width * 0.12, horizon * 0.77);
+  ctx.moveTo(width * 0.88, horizon * 0.18);
+  ctx.lineTo(width * 0.88, horizon * 0.77);
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "#435c67";
+  ctx.lineWidth = Math.max(3, unit * 0.011);
+  ctx.stroke();
+  ctx.strokeStyle = "#70e8f4";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFrost(ctx, width, horizon, unit) {
+  ctx.save();
+  ctx.strokeStyle = "rgba(190, 235, 244, 0.62)";
+  ctx.lineWidth = 1;
+  ctx.shadowColor = "rgba(94, 213, 239, 0.55)";
+  ctx.shadowBlur = 7;
+  ctx.beginPath();
+  drawFrostBranch(ctx, width * 0.02, horizon * 0.08, unit * 0.16, Math.PI * 0.24, 3);
+  drawFrostBranch(ctx, width * 0.98, horizon * 0.08, unit * 0.16, Math.PI * 0.76, 3);
+  drawFrostBranch(ctx, width * 0.02, horizon * 0.72, unit * 0.1, -Math.PI * 0.2, 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFrostBranch(ctx, x, y, length, angle, depth) {
+  const endX = x + Math.cos(angle) * length;
+  const endY = y + Math.sin(angle) * length;
+  ctx.moveTo(x, y);
+  ctx.lineTo(endX, endY);
+  if (depth === 0) return;
+
+  for (const fraction of [0.48, 0.76]) {
+    const branchX = x + (endX - x) * fraction;
+    const branchY = y + (endY - y) * fraction;
+    drawFrostBranch(ctx, branchX, branchY, length * 0.32, angle - 0.8, depth - 1);
+    drawFrostBranch(ctx, branchX, branchY, length * 0.32, angle + 0.8, depth - 1);
+  }
+}
+
+function drawCryoChamber(ctx, centerX, horizon, unit, label) {
+  const width = unit * 0.17;
+  const height = unit * 0.49;
+  const x = centerX - width / 2;
+  const y = horizon * 0.16;
+  const radius = width * 0.26;
+
+  const glow = ctx.createRadialGradient(centerX, y + height * 0.5, 0, centerX, y + height * 0.5, width * 1.45);
+  glow.addColorStop(0, "rgba(34, 207, 238, 0.25)");
+  glow.addColorStop(1, "rgba(34, 207, 238, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(x - width, y, width * 3, height);
+
+  ctx.fillStyle = "#435d68";
+  ctx.fillRect(x - 4, y - 3, width + 8, height + 8);
+  const shell = ctx.createLinearGradient(x, 0, x + width, 0);
+  shell.addColorStop(0, "#516d79");
+  shell.addColorStop(0.18, "#183541");
+  shell.addColorStop(0.82, "#112c39");
+  shell.addColorStop(1, "#66818a");
+  ctx.fillStyle = shell;
+  drawRoundRect(ctx, x, y, width, height, radius);
+  ctx.fill();
+
+  const glassX = x + width * 0.15;
+  const glassY = y + height * 0.08;
+  const glassWidth = width * 0.7;
+  const glassHeight = height * 0.75;
+  const glass = ctx.createLinearGradient(glassX, glassY, glassX + glassWidth, glassY + glassHeight);
+  glass.addColorStop(0, "rgba(57, 169, 197, 0.72)");
+  glass.addColorStop(0.5, "rgba(16, 73, 99, 0.86)");
+  glass.addColorStop(1, "rgba(8, 39, 59, 0.96)");
+  ctx.fillStyle = glass;
+  drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
+  ctx.fill();
+
+  const core = ctx.createRadialGradient(centerX, glassY + glassHeight * 0.5, 1, centerX, glassY + glassHeight * 0.5, glassWidth * 0.6);
+  core.addColorStop(0, "rgba(166, 250, 255, 0.95)");
+  core.addColorStop(0.3, "rgba(58, 205, 235, 0.55)");
+  core.addColorStop(1, "rgba(25, 115, 150, 0)");
+  ctx.fillStyle = core;
+  drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(203, 249, 255, 0.46)";
+  ctx.fillRect(centerX - 1, glassY + glassHeight * 0.16, 2, glassHeight * 0.62);
+  for (let band = 1; band < 5; band += 1) {
+    ctx.fillStyle = "rgba(187, 244, 250, 0.24)";
+    ctx.fillRect(glassX, glassY + (glassHeight * band) / 5, glassWidth, 1);
+  }
+
+  ctx.strokeStyle = "rgba(195, 239, 245, 0.75)";
+  ctx.lineWidth = 1;
+  drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
+  ctx.stroke();
+  ctx.fillStyle = "#8ca5ad";
+  ctx.fillRect(x + width * 0.25, y + height * 0.86, width * 0.5, height * 0.07);
+  ctx.fillStyle = "#70f3ec";
+  ctx.fillRect(x + width * 0.78, y + height * 0.82, 3, 3);
+  ctx.fillStyle = "rgba(225, 246, 249, 0.85)";
+  ctx.font = `${Math.max(7, unit * 0.018)}px monospace`;
+  ctx.textAlign = "center";
+  ctx.fillText(label, centerX, y - 8);
+}
+
+function drawRoundRect(ctx, x, y, width, height, radius) {
+  const corner = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + corner, y);
+  ctx.arcTo(x + width, y, x + width, y + height, corner);
+  ctx.arcTo(x + width, y + height, x, y + height, corner);
+  ctx.arcTo(x, y + height, x, y, corner);
+  ctx.arcTo(x, y, x + width, y, corner);
+  ctx.closePath();
+}
+
+function drawMachinery(ctx, width, height, horizon, unit) {
+  for (const side of [0, 1]) {
+    const machineWidth = unit * 0.15;
+    const machineHeight = unit * 0.15;
+    const x = side === 0 ? width * 0.035 : width * 0.965 - machineWidth;
+    const y = horizon + (height - horizon) * 0.35;
+    ctx.fillStyle = "#263e49";
+    ctx.fillRect(x, y, machineWidth, machineHeight);
+    ctx.strokeStyle = "rgba(178, 215, 224, 0.65)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, machineWidth, machineHeight);
+
+    ctx.fillStyle = "#081a24";
+    ctx.fillRect(x + machineWidth * 0.12, y + machineHeight * 0.12, machineWidth * 0.76, machineHeight * 0.43);
+    ctx.fillStyle = "rgba(54, 203, 229, 0.28)";
+    ctx.fillRect(x + machineWidth * 0.18, y + machineHeight * 0.2, machineWidth * 0.64, machineHeight * 0.27);
+    for (let vent = 0; vent < 4; vent += 1) {
+      ctx.fillStyle = "rgba(192, 220, 224, 0.62)";
+      ctx.fillRect(x + machineWidth * (0.15 + vent * 0.18), y + machineHeight * 0.68, machineWidth * 0.1, 2);
+    }
+    ctx.fillStyle = side === 0 ? "#72f4ed" : "#e9ad5e";
+    ctx.fillRect(x + machineWidth * 0.78, y + machineHeight * 0.79, 3, 3);
+  }
+}
+
+function drawVaultDoor(ctx, centerX, horizon, unit) {
+  const doorWidth = unit * 0.43;
+  const doorHeight = horizon * 0.82;
+  const doorX = centerX - doorWidth / 2;
+  const doorY = horizon - doorHeight;
+
+  ctx.fillStyle = "#13282d";
+  ctx.fillRect(doorX - 9, doorY - 7, doorWidth + 18, doorHeight + 10);
+  ctx.strokeStyle = "rgba(161, 220, 210, 0.46)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(doorX - 5, doorY - 4, doorWidth + 10, doorHeight + 6);
+
+  const doorFill = ctx.createLinearGradient(doorX, 0, doorX + doorWidth, 0);
+  doorFill.addColorStop(0, "#12272c");
+  doorFill.addColorStop(0.5, "#1c373b");
+  doorFill.addColorStop(1, "#102329");
+  ctx.fillStyle = doorFill;
+  ctx.fillRect(doorX, doorY, doorWidth, doorHeight);
+
+  ctx.strokeStyle = "rgba(137, 209, 198, 0.28)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(doorX + 12, doorY + 12, doorWidth - 24, doorHeight - 24);
+
+  ctx.fillStyle = "rgba(5, 15, 20, 0.72)";
+  ctx.fillRect(centerX - doorWidth * 0.31, doorY + doorHeight * 0.18, doorWidth * 0.62, doorHeight * 0.47);
+
+  const glass = ctx.createLinearGradient(0, doorY, 0, doorY + doorHeight * 0.7);
+  glass.addColorStop(0, "rgba(117, 211, 199, 0.2)");
+  glass.addColorStop(1, "rgba(117, 211, 199, 0.015)");
+  ctx.fillStyle = glass;
+  ctx.fillRect(centerX - doorWidth * 0.29, doorY + doorHeight * 0.2, doorWidth * 0.58, doorHeight * 0.43);
+
+  ctx.fillStyle = "rgba(164, 232, 220, 0.6)";
+  ctx.fillRect(centerX - 2, doorY + doorHeight * 0.22, 4, doorHeight * 0.4);
+  ctx.fillStyle = "#e4ad62";
+  ctx.fillRect(doorX + doorWidth * 0.76, doorY + doorHeight * 0.73, 4, 4);
+
+  ctx.fillStyle = "rgba(122, 216, 202, 0.52)";
+  ctx.fillRect(centerX - doorWidth * 0.14, doorY - 13, doorWidth * 0.28, 2);
+}
+
+function drawFloor(ctx, width, height, horizon) {
+  const floor = ctx.createLinearGradient(0, horizon, 0, height);
+  floor.addColorStop(0, "#172a2c");
+  floor.addColorStop(1, "#091316");
+  ctx.fillStyle = floor;
+  ctx.fillRect(0, horizon, width, height - horizon);
+
+  ctx.strokeStyle = "rgba(135, 205, 193, 0.15)";
+  ctx.lineWidth = 1;
+  for (let step = 1; step <= 7; step += 1) {
+    const progress = step / 7;
+    const y = horizon + (height - horizon) * progress * progress;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+  }
+
+  for (let step = -5; step <= 5; step += 1) {
+    ctx.beginPath();
+    ctx.moveTo(width * 0.5 + step * 2, horizon);
+    ctx.lineTo(width * 0.5 + step * width * 0.16, height);
+    ctx.stroke();
+  }
+
+  const coldLight = ctx.createRadialGradient(width * 0.5, horizon, 0, width * 0.5, horizon, width * 0.45);
+  coldLight.addColorStop(0, "rgba(116, 218, 204, 0.14)");
+  coldLight.addColorStop(1, "rgba(116, 218, 204, 0)");
+  ctx.fillStyle = coldLight;
+  ctx.fillRect(0, horizon, width, height - horizon);
+}
+
+function drawIceParticles(ctx, width, height, timestamp) {
+  for (let index = 0; index < 38; index += 1) {
+    const x = ((index * 67 + 29) % 997) / 997 * width;
+    const fall = (timestamp * (0.012 + (index % 4) * 0.003)) % height;
+    const y = (((index * 43 + 17) % 991) / 991 * height + fall) % height;
+    const size = index % 5 === 0 ? 1.5 : 1;
+    ctx.fillStyle = `rgba(205, 239, 255, ${0.22 + (index % 4) * 0.12})`;
+    ctx.fillRect(x, y, size, size);
+  }
+}
+
+function getWalkways(width, height) {
+  return [
+    { x: width * 0.22, y: height * 0.82, width: Math.max(72, width * 0.16), height: 14 },
+    { x: width * 0.42, y: height * 0.7, width: Math.max(72, width * 0.16), height: 14 },
+    { x: width * 0.68, y: height * 0.82, width: Math.max(72, width * 0.16), height: 14 },
+  ];
+}
+
+function drawWalkways(ctx, width, height) {
+  for (const walkway of getWalkways(width, height)) {
+    ctx.fillStyle = "rgba(4, 17, 26, 0.92)";
+    ctx.fillRect(walkway.x, walkway.y, walkway.width, walkway.height + 13);
+    ctx.fillStyle = "#304c59";
+    ctx.fillRect(walkway.x, walkway.y, walkway.width, walkway.height);
+    ctx.fillStyle = "rgba(193, 244, 249, 0.56)";
+    ctx.fillRect(walkway.x + 3, walkway.y + 2, walkway.width - 6, 2);
+    ctx.fillStyle = "#65dff0";
+    ctx.fillRect(walkway.x, walkway.y, walkway.width, 2);
+    for (let frostIndex = 0; frostIndex < 3; frostIndex += 1) {
+      const shardX = walkway.x + walkway.width * (0.18 + frostIndex * 0.27);
+      ctx.fillStyle = "rgba(186, 239, 248, 0.72)";
+      ctx.beginPath();
+      ctx.moveTo(shardX - 4, walkway.y + 2);
+      ctx.lineTo(shardX, walkway.y - 3 - (frostIndex % 2) * 2);
+      ctx.lineTo(shardX + 4, walkway.y + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(135, 214, 230, 0.55)";
+    ctx.fillRect(walkway.x + 8, walkway.y + walkway.height - 4, walkway.width - 16, 1);
+    for (const boltX of [walkway.x + 6, walkway.x + walkway.width - 8]) {
+      ctx.fillStyle = "#a4cbd3";
+      ctx.fillRect(boltX, walkway.y + 6, 2, 2);
+    }
+  }
+
+  const floorY = height - 28;
+  ctx.fillStyle = "rgba(95, 220, 239, 0.65)";
+  ctx.fillRect(0, floorY, width, 2);
+}
+
+function drawPlayer(ctx) {
+  const walking = player.grounded && Math.abs(player.velocityX) > 1;
+  const walkCycle = walking ? Math.sin(player.animationTime * 11) : 0;
+  const idleBob = motionEnabled && player.grounded && !walking
+    ? Math.sin(player.animationTime * 2.8) * 1.5
+    : 0;
+  const legSwing = walking ? walkCycle * 7 : 0;
+  const armSwing = walking ? walkCycle * 4 : 0;
+  const jumpTuck = player.grounded ? 0 : 4;
+
+  ctx.save();
+  ctx.translate(player.x + player.width / 2, player.y + player.height + idleBob);
+  ctx.scale(player.facing, 1);
+
+  const footGlow = ctx.createRadialGradient(0, -1, 1, 0, -1, 25);
+  footGlow.addColorStop(0, "rgba(68, 226, 246, 0.28)");
+  footGlow.addColorStop(1, "rgba(68, 226, 246, 0)");
+  ctx.fillStyle = footGlow;
+  ctx.fillRect(-28, -10, 56, 14);
+
+  ctx.fillStyle = "#172f3c";
+  drawRoundRect(ctx, -21, -47, 10, 25, 3);
+  ctx.fill();
+  ctx.fillStyle = "#58d8eb";
+  ctx.fillRect(-19, -43, 6, 4);
+  ctx.fillStyle = "#9baeb1";
+  ctx.fillRect(-19, -34, 6, 2);
+
+  ctx.lineCap = "round";
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = "#365866";
+  ctx.beginPath();
+  ctx.moveTo(-7, -17);
+  ctx.lineTo(-8 + legSwing, -5 - jumpTuck);
+  ctx.moveTo(7, -17);
+  ctx.lineTo(8 - legSwing, -5 - jumpTuck);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#9db4ba";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(-8 + legSwing, -5 - jumpTuck);
+  ctx.lineTo(-13 + legSwing, -3 - jumpTuck);
+  ctx.moveTo(8 - legSwing, -5 - jumpTuck);
+  ctx.lineTo(13 - legSwing, -3 - jumpTuck);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#d0e0e3";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(-10, -34);
+  ctx.lineTo(-15 - armSwing, -22);
+  ctx.moveTo(10, -34);
+  ctx.lineTo(15 + armSwing, -22);
+  ctx.stroke();
+  ctx.fillStyle = "#58d8eb";
+  ctx.fillRect(-18 - armSwing, -24, 5, 5);
+  ctx.fillRect(13 + armSwing, -24, 5, 5);
+
+  ctx.shadowColor = "rgba(52, 213, 239, 0.72)";
+  ctx.shadowBlur = 9;
+  ctx.fillStyle = "#3b6978";
+  drawRoundRect(ctx, -12, -40, 24, 24, 5);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "rgba(194, 242, 248, 0.95)";
+  ctx.lineWidth = 1;
+  drawRoundRect(ctx, -12, -40, 24, 24, 5);
+  ctx.stroke();
+  ctx.fillStyle = "#152a35";
+  drawRoundRect(ctx, -7, -35, 14, 11, 2);
+  ctx.fill();
+  ctx.fillStyle = "#6ce5f1";
+  ctx.fillRect(-4, -32, 8, 3);
+  ctx.fillStyle = "#5fe7f3";
+  ctx.fillRect(-11, -37, 3, 7);
+  ctx.fillStyle = "#eab66c";
+  ctx.fillRect(7, -38, 2, 2);
+
+  ctx.shadowColor = "rgba(83, 219, 240, 0.68)";
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = "#d0dfe2";
+  drawRoundRect(ctx, -14, -61, 28, 22, 8);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "#effcff";
+  ctx.lineWidth = 1;
+  drawRoundRect(ctx, -14, -61, 28, 22, 8);
+  ctx.stroke();
+
+  ctx.fillStyle = "#0b2635";
+  drawRoundRect(ctx, -10, -55, 20, 9, 4);
+  ctx.fill();
+  ctx.fillStyle = "#65e5f4";
+  ctx.shadowColor = "#42d7ef";
+  ctx.shadowBlur = 7;
+  ctx.fillRect(2, -52, 5, 2);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#e5ad68";
+  ctx.fillRect(-12, -48, 2, 3);
+
+  ctx.restore();
+}
+
+function resetPlayer() {
+  const bounds = canvas.getBoundingClientRect();
+  const firstWalkwayX = bounds.width * 0.22;
+  player.x = Math.max(12, firstWalkwayX - player.width - 48);
+  player.y = bounds.height - 28 - player.height;
+  player.velocityX = 0;
+  player.velocityY = 0;
+  player.facing = 1;
+  player.grounded = true;
+  player.animationTime = 0;
+}
+
+function approach(currentValue, targetValue, maximumChange) {
+  if (currentValue < targetValue) {
+    return Math.min(currentValue + maximumChange, targetValue);
+  }
+  return Math.max(currentValue - maximumChange, targetValue);
+}
+
+function updateHorizontalVelocity(body, direction, delta) {
+  const targetVelocity = direction * physicsConfig.maximumHorizontalSpeed;
+  const response = direction === 0
+    ? physicsConfig.horizontalFriction
+    : physicsConfig.horizontalAcceleration;
+
+  body.velocityX = approach(body.velocityX, targetVelocity, response * delta);
+  if (direction === 0 && Math.abs(body.velocityX) < 0.5) body.velocityX = 0;
+  if (Math.abs(body.velocityX) > 2) body.facing = Math.sign(body.velocityX);
+}
+
+function overlapsHorizontally(body, solid) {
+  return body.x + body.width > solid.x && body.x < solid.x + solid.width;
+}
+
+function overlapsVertically(body, solid) {
+  return body.y + body.height > solid.y && body.y < solid.y + solid.height;
+}
+
+function resolveHorizontalCollisions(body, solids, previousX) {
+  for (const solid of solids) {
+    if (!overlapsVertically(body, solid) || !overlapsHorizontally(body, solid)) continue;
+
+    if (body.velocityX > 0 && previousX + body.width <= solid.x) {
+      body.x = solid.x - body.width;
+    } else if (body.velocityX < 0 && previousX >= solid.x + solid.width) {
+      body.x = solid.x + solid.width;
+    } else if (body.velocityX > 0) {
+      body.x = solid.x - body.width;
+    } else if (body.velocityX < 0) {
+      body.x = solid.x + solid.width;
+    }
+    body.velocityX = 0;
+  }
+}
+
+function resolvePlatformCollisions(body, platforms, previousY) {
+  body.grounded = false;
+
+  for (const platform of platforms) {
+    if (!overlapsHorizontally(body, platform)) continue;
+
+    const previousBottom = previousY + body.height;
+    const currentBottom = body.y + body.height;
+    if (body.velocityY >= 0 && previousBottom <= platform.y && currentBottom >= platform.y) {
+      body.y = platform.y - body.height;
+      body.velocityY = 0;
+      body.grounded = true;
+    } else if (body.velocityY < 0 && previousY >= platform.y + platform.height && body.y <= platform.y + platform.height) {
+      body.y = platform.y + platform.height;
+      body.velocityY = 0;
+    }
+  }
+}
+
+function resolveWorldBounds(body, worldWidth, worldHeight) {
+  if (body.x < 0) {
+    body.x = 0;
+    if (body.velocityX < 0) body.velocityX = 0;
+  } else if (body.x + body.width > worldWidth) {
+    body.x = worldWidth - body.width;
+    if (body.velocityX > 0) body.velocityX = 0;
+  }
+
+  if (body.y < 0) {
+    body.y = 0;
+    if (body.velocityY < 0) body.velocityY = 0;
+  }
+}
+
+function resolveGroundCollision(body, floorY) {
+  if (body.y + body.height < floorY) return;
+
+  body.y = floorY - body.height;
+  body.velocityY = 0;
+  body.grounded = true;
+}
+
+function updatePlayer(delta, width, height) {
+  if (delta <= 0) return;
+
+  const boundedDelta = Math.min(delta, 0.04);
+  const movingLeft = pressedKeys.has("ArrowLeft") || pressedKeys.has("KeyA");
+  const movingRight = pressedKeys.has("ArrowRight") || pressedKeys.has("KeyD");
+  const moveDirection = Number(movingRight) - Number(movingLeft);
+  const platforms = getWalkways(width, height);
+
+  updateHorizontalVelocity(player, moveDirection, boundedDelta);
+  const previousX = player.x;
+  player.x += player.velocityX * boundedDelta;
+  resolveHorizontalCollisions(player, platforms, previousX);
+  resolveWorldBounds(player, width, height);
+
+  const previousY = player.y;
+  player.velocityY += physicsConfig.gravity * boundedDelta;
+  player.y += player.velocityY * boundedDelta;
+  resolvePlatformCollisions(player, platforms, previousY);
+  resolveGroundCollision(player, height - 28);
+  resolveWorldBounds(player, width, height);
+
+  player.animationTime += boundedDelta;
+}
+
+function handlePlayerKeyDown(event) {
+  if (!levelActive) return;
+  if (movementKeys.has(event.code) || jumpKeys.has(event.code)) event.preventDefault();
+
+  if (jumpKeys.has(event.code) && !pressedKeys.has(event.code) && player.grounded) {
+    player.velocityY = -physicsConfig.jumpSpeed;
+    player.grounded = false;
+  }
+  pressedKeys.add(event.code);
+}
+
+function handlePlayerKeyUp(event) {
+  pressedKeys.delete(event.code);
+}
+
+function animate(timestamp) {
+  if (!motionEnabled && !levelActive) return;
+  const bounds = canvas.getBoundingClientRect();
+  const delta = lastFrameTime ? Math.min((timestamp - lastFrameTime) / 1000, 0.04) : 0;
+  lastFrameTime = timestamp;
+
+  if (levelActive) updatePlayer(delta, bounds.width, bounds.height);
+  drawVaultScene(context, bounds.width, bounds.height, motionEnabled ? timestamp : 0);
+  requestAnimationFrame(animate);
+}
+
+function loadSettings() {
+  const defaults = {
+    reduceMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    highContrast: false,
+  };
+
+  try {
+    const savedSettings = JSON.parse(localStorage.getItem("cryogenic-settings") || "{}");
+    return { ...defaults, ...savedSettings };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem("cryogenic-settings", JSON.stringify(settings));
+  } catch {
+    // Settings still apply for the current session when storage is unavailable.
+  }
+}
+
+function applySettings() {
+  gameApp.classList.toggle("menu-screen-reduce-motion", settings.reduceMotion);
+  gameApp.classList.toggle("menu-screen-high-contrast", settings.highContrast);
+
+  const shouldAnimate = !settings.reduceMotion;
+  if (shouldAnimate && !motionEnabled) {
+    motionEnabled = true;
+    requestAnimationFrame(animate);
+  } else if (!shouldAnimate && motionEnabled) {
+    motionEnabled = false;
+    const bounds = canvas.getBoundingClientRect();
+    drawVaultScene(context, bounds.width, bounds.height);
+  }
+}
+
+function openDialog(title, kicker, content) {
+  dialogTitle.textContent = title;
+  dialogKicker.innerHTML = `<span></span> ${kicker}`;
+  dialogContent.innerHTML = content;
+  gameDialog.showModal();
+}
+
+function openLevelSelection() {
+  openDialog(
+    "Select a Sector",
+    "FACILITY MAP",
+    `<div class="level-list">
+      <button class="level-option" type="button" data-action="select-level" data-level="1">
+        <span class="level-option-number">01</span>
+        <span><strong class="level-option-title">Cryo Bay A</strong><small class="level-option-subtitle">NORTH WING // AVAILABLE</small></span>
+        <span class="level-option-state">ENTER</span>
+      </button>
+      <button class="level-option level-option-locked" type="button" data-action="locked-level">
+        <span class="level-option-number">02</span>
+        <span><strong class="level-option-title">Deep Freeze</strong><small class="level-option-subtitle">LOWER VAULT // CLASSIFIED</small></span>
+        <span class="level-option-state">LOCKED</span>
+      </button>
+    </div>
+    <p id="locked-message" class="locked-message" role="status"></p>`
+  );
+}
+
+function openSettings() {
+  openDialog(
+    "Settings",
+    "DISPLAY OPTIONS",
+    `<div class="settings-list">
+      <label class="setting-row" for="reduce-motion">
+        <span class="setting-copy"><strong>Reduce motion</strong><small>Limit snowfall and ambient animation.</small></span>
+        <input id="reduce-motion" type="checkbox" data-setting="reduceMotion" ${settings.reduceMotion ? "checked" : ""} />
+      </label>
+      <label class="setting-row" for="high-contrast">
+        <span class="setting-copy"><strong>High contrast</strong><small>Increase menu and control visibility.</small></span>
+        <input id="high-contrast" type="checkbox" data-setting="highContrast" ${settings.highContrast ? "checked" : ""} />
+      </label>
+    </div>
+    <p class="dialog-note">Preferences are saved in this browser.</p>`
+  );
+}
+
+function openHelp() {
+  openDialog(
+    "How to Play",
+    "FIELD BRIEFING",
+    `<ol class="help-list">
+      <li>Select <strong>Play Game</strong> to read the recovered briefing.</li>
+      <li>Press <strong>Start Mission</strong> to enter Cryo Bay A.</li>
+      <li>Move with <strong>A/D</strong> or the arrow keys; jump with <strong>Space</strong>, <strong>W</strong>, or Up.</li>
+      <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
+      <li><strong>Continue</strong> returns to your latest locally saved level.</li>
+      <li>Adjust motion and contrast from <strong>Settings</strong>.</li>
+    </ol>
+    <p class="dialog-note">The first level is initialized. Puzzle objectives will be added in a later build.</p>`
+  );
+}
+
+function openMissionIntro() {
+  levelActive = false;
+  pressedKeys.clear();
+  gameApp.classList.remove("is-playing");
+  mainMenu.hidden = true;
+  levelView.hidden = true;
+  exitView.hidden = true;
+  missionView.hidden = false;
+  missionView.querySelector('[data-action="start-mission"]').focus({ preventScroll: true });
+}
+
+function startLevel(level, isContinue = false) {
+  if (level !== 1) return;
+
+  try {
+    localStorage.setItem("cryogenic-level", String(level));
+  } catch {
+    // The level still starts when browser storage is unavailable.
+  }
+
+  gameDialog.close();
+  levelActive = true;
+  gameApp.classList.add("is-playing");
+  pressedKeys.clear();
+  resetPlayer();
+  lastFrameTime = 0;
+  mainMenu.hidden = true;
+  missionView.hidden = true;
+  exitView.hidden = true;
+  levelView.hidden = false;
+  document.querySelector("#level-status").textContent = isContinue
+    ? "Saved session restored. Level 01 is ready."
+    : "Level 01 started. Your objective is active.";
+  canvas.focus({ preventScroll: true });
+  if (!motionEnabled) requestAnimationFrame(animate);
+}
+
+function continueGame() {
+  let savedLevel = 1;
+  try {
+    savedLevel = Number(localStorage.getItem("cryogenic-level")) || 1;
+  } catch {
+    savedLevel = 1;
+  }
+  startLevel(savedLevel, true);
+}
+
+function returnToMenu() {
+  gameDialog.close();
+  levelActive = false;
+  pressedKeys.clear();
+  gameApp.classList.remove("is-playing");
+  missionView.hidden = true;
+  levelView.hidden = true;
+  exitView.hidden = true;
+  mainMenu.hidden = false;
+  mainMenu.querySelector('[data-action="play"]').focus({ preventScroll: true });
+}
+
+function handleMenuAction(actionButton) {
+  switch (actionButton.dataset.action) {
+    case "play":
+      openMissionIntro();
+      break;
+    case "start-mission":
+      startLevel(1);
+      break;
+    case "continue":
+      continueGame();
+      break;
+    case "levels":
+      openLevelSelection();
+      break;
+    case "settings":
+      openSettings();
+      break;
+    case "help":
+      openHelp();
+      break;
+    case "exit":
+      levelActive = false;
+      pressedKeys.clear();
+      gameApp.classList.remove("is-playing");
+      mainMenu.hidden = true;
+      levelView.hidden = true;
+      exitView.hidden = false;
+      exitView.querySelector(".back-button").focus({ preventScroll: true });
+      break;
+    case "select-level":
+      startLevel(Number(actionButton.dataset.level));
+      break;
+    case "locked-level": {
+      const message = document.querySelector("#locked-message");
+      message.textContent = "This sector is not available in the current build.";
+      break;
+    }
+    case "menu":
+      returnToMenu();
+      break;
+    case "close-panel":
+      gameDialog.close();
+      break;
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const actionButton = event.target.closest("[data-action]");
+  if (actionButton) handleMenuAction(actionButton);
+});
+
+document.addEventListener("change", (event) => {
+  const settingInput = event.target.closest("[data-setting]");
+  if (!settingInput) return;
+
+  settings[settingInput.dataset.setting] = settingInput.checked;
+  saveSettings();
+  applySettings();
+});
+
+gameDialog.addEventListener("click", (event) => {
+  if (event.target === gameDialog) gameDialog.close();
+});
+
+window.addEventListener("keydown", handlePlayerKeyDown);
+window.addEventListener("keyup", handlePlayerKeyUp);
+window.addEventListener("blur", () => pressedKeys.clear());
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+applySettings();
+if (motionEnabled) requestAnimationFrame(animate);
