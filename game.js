@@ -12,11 +12,12 @@ const dialogContent = document.querySelector("#dialog-content");
 const puzzleTitle = document.querySelector("#filament-puzzle-title");
 const puzzleInstructions = document.querySelector("#puzzle-instructions");
 const puzzleProgress = document.querySelector("#puzzle-progress");
-const puzzleFlow = document.querySelector("#puzzle-flow");
 const filamentSources = document.querySelector("#filament-sources");
 const pyrometerReceivers = document.querySelector("#pyrometer-receivers");
+const puzzleConnections = document.querySelector("#puzzle-connections");
 const filamentFeedback = document.querySelector("#filament-feedback");
 const levelStatus = document.querySelector("#level-status");
+const environmentStatus = document.querySelector(".level-footer span:last-child strong");
 const settings = loadSettings();
 let motionEnabled = !settings.reduceMotion;
 let levelActive = false;
@@ -52,7 +53,7 @@ const filamentColors = {
 };
 const filamentPuzzleLevels = {
   1: {
-    title: "Pyrometer Array",
+    title: "Frost-Valve Array",
     instructions: "Select a filament, then route it to the receiver with the matching color.",
     filaments: ["red", "blue", "green", "yellow"],
     receivers: [
@@ -83,6 +84,7 @@ function createFilamentPuzzle(config) {
     selectedColor: null,
     completedColors: new Set(),
     connections: new Map(),
+    warningConnections: new Map(),
     warningTimers: new Map(),
     sourceButtons: new Map(),
     receiverButtons: new Map(),
@@ -153,16 +155,13 @@ function renderFilamentPuzzle(puzzle) {
   puzzleInstructions.textContent = puzzle.config.instructions;
   filamentSources.replaceChildren();
   pyrometerReceivers.replaceChildren();
-  puzzleFlow.replaceChildren();
   puzzle.sourceButtons.clear();
   puzzle.receiverButtons.clear();
-  puzzleFlow.style.setProperty("--filament-count", puzzle.config.filaments.length);
 
   for (const color of puzzle.config.filaments) {
     const button = createFilamentButton(color);
     puzzle.sourceButtons.set(color, button);
     filamentSources.append(button);
-    puzzleFlow.append(createPuzzleLabel("span", "", "›"));
   }
   for (const receiver of puzzle.config.receivers) {
     const button = createReceiverButton(receiver);
@@ -197,6 +196,62 @@ function updateFilamentPuzzleDisplay(puzzle) {
     "aria-label",
     `${puzzle.completedColors.size} of ${puzzle.config.filaments.length} circuits activated`
   );
+  renderFilamentConnections(puzzle);
+}
+
+function renderFilamentConnections(puzzle) {
+  puzzleConnections.replaceChildren();
+  const boardBounds = document.querySelector("#filament-board").getBoundingClientRect();
+  if (!boardBounds.width || !boardBounds.height) return;
+
+  puzzleConnections.setAttribute("viewBox", `0 0 ${boardBounds.width} ${boardBounds.height}`);
+
+  function appendConnection(receiverId, color, state) {
+    const sourceButton = puzzle.sourceButtons.get(color);
+    const receiverButton = puzzle.receiverButtons.get(receiverId);
+    if (!sourceButton || !receiverButton) return;
+
+    const sourceBounds = sourceButton.getBoundingClientRect();
+    const receiverBounds = receiverButton.getBoundingClientRect();
+    const startX = sourceBounds.right - boardBounds.left;
+    const startY = sourceBounds.top + sourceBounds.height / 2 - boardBounds.top;
+    const endX = receiverBounds.left - boardBounds.left;
+    const endY = receiverBounds.top + receiverBounds.height / 2 - boardBounds.top;
+    const curveX = (startX + endX) / 2;
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const definition = filamentColors[color];
+    path.classList.add("circuit-wire");
+    path.dataset.state = state;
+    path.setAttribute("d", `M ${startX} ${startY} C ${curveX} ${startY}, ${curveX} ${endY}, ${endX} ${endY}`);
+    path.style.setProperty("--wire-color", state === "warning" ? "#ff6a63" : definition.hex);
+    path.style.setProperty(
+      "--wire-glow",
+      state === "warning" ? "rgba(255, 78, 70, 0.9)" : definition.glow
+    );
+    puzzleConnections.append(path);
+
+    for (const [x, y] of [[startX, startY], [endX, endY]]) {
+      const terminal = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      terminal.classList.add("circuit-terminal");
+      terminal.dataset.state = state;
+      terminal.setAttribute("cx", String(x));
+      terminal.setAttribute("cy", String(y));
+      terminal.setAttribute("r", "3");
+      terminal.style.setProperty("--wire-color", state === "warning" ? "#ff6a63" : definition.hex);
+      terminal.style.setProperty(
+        "--wire-glow",
+        state === "warning" ? "rgba(255, 78, 70, 0.9)" : definition.glow
+      );
+      puzzleConnections.append(terminal);
+    }
+  }
+
+  for (const [receiverId, color] of puzzle.connections) {
+    appendConnection(receiverId, color, "active");
+  }
+  for (const [receiverId, color] of puzzle.warningConnections) {
+    appendConnection(receiverId, color, "warning");
+  }
 }
 
 function selectFilament(color) {
@@ -227,6 +282,7 @@ function routeFilament(receiverId) {
   const receiverButton = activePuzzle.receiverButtons.get(receiverId);
   if (receiver.color !== color) {
     receiverButton.dataset.state = "warning";
+    activePuzzle.warningConnections.set(receiverId, color);
     filamentFeedback.dataset.state = "warning";
     filamentFeedback.textContent = `${filamentColors[color].label} filament rejected. This receiver requires ${filamentColors[receiver.color].label}.`;
     clearTimeout(activePuzzle.warningTimers.get(receiverId));
@@ -234,15 +290,19 @@ function routeFilament(receiverId) {
     const timer = setTimeout(() => {
       if (activePuzzle === puzzle && receiverButton.dataset.state === "warning") {
         receiverButton.dataset.state = "idle";
+        puzzle.warningConnections.delete(receiverId);
+        renderFilamentConnections(puzzle);
       }
       puzzle.warningTimers.delete(receiverId);
     }, 850);
     activePuzzle.warningTimers.set(receiverId, timer);
+    renderFilamentConnections(activePuzzle);
     return;
   }
 
   activePuzzle.completedColors.add(color);
   activePuzzle.connections.set(receiverId, color);
+  activePuzzle.warningConnections.delete(receiverId);
   activePuzzle.selectedColor = null;
   clearTimeout(activePuzzle.warningTimers.get(receiverId));
   updateFilamentPuzzleDisplay(activePuzzle);
@@ -253,10 +313,12 @@ function routeFilament(receiverId) {
     filamentFeedback.dataset.state = "success";
     filamentFeedback.textContent = "MATCH CONFIRMED // PYROMETER ARRAY ONLINE";
     levelStatus.textContent = `All ${total} filament circuits are active.`;
+    environmentStatus.textContent = "ONLINE";
   } else {
     filamentFeedback.dataset.state = "success";
     filamentFeedback.textContent = `${filamentColors[color].label} matched. Circuit active (${completed}/${total}).`;
     levelStatus.textContent = `${completed} of ${total} filament circuits active.`;
+    environmentStatus.textContent = "REGULATING";
   }
 }
 
@@ -289,6 +351,7 @@ function resizeCanvas() {
   }
 
   drawVaultScene(context, bounds.width, bounds.height);
+  if (activePuzzle) renderFilamentConnections(activePuzzle);
 }
 
 function drawVaultScene(ctx, width, height, timestamp = 0) {
@@ -1297,6 +1360,7 @@ function startLevel(level, isContinue = false) {
   gameDialog.close();
   activePuzzle = createFilamentPuzzle(puzzleConfig);
   renderFilamentPuzzle(activePuzzle);
+  environmentStatus.textContent = "STANDBY";
   levelActive = true;
   gameApp.classList.add("is-playing");
   pressedKeys.clear();
