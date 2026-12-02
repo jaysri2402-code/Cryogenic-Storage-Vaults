@@ -13,6 +13,7 @@ const settings = loadSettings();
 let motionEnabled = !settings.reduceMotion;
 let levelActive = false;
 let lastFrameTime = 0;
+const camera = { x: 0 };
 const pressedKeys = new Set();
 const movementKeys = new Set(["ArrowLeft", "KeyA", "ArrowRight", "KeyD"]);
 const jumpKeys = new Set(["Space", "ArrowUp", "KeyW"]);
@@ -43,14 +44,24 @@ function resizeCanvas() {
   canvas.height = Math.round(bounds.height * pixelRatio);
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
+  if (levelActive) {
+    const worldWidth = getLevelWorldWidth(bounds.width);
+    player.x = Math.min(player.x, worldWidth - player.width);
+    camera.x = Math.min(camera.x, worldWidth - bounds.width);
+  }
+
   drawVaultScene(context, bounds.width, bounds.height);
 }
 
 function drawVaultScene(ctx, width, height, timestamp = 0) {
   if (levelActive) {
+    const worldWidth = getLevelWorldWidth(width);
     drawSideScrollingLevel(ctx, width, height, timestamp);
-    drawWalkways(ctx, width, height);
+    ctx.save();
+    ctx.translate(-camera.x, 0);
+    drawWalkways(ctx, width, height, worldWidth);
     drawPlayer(ctx, timestamp);
+    ctx.restore();
     return;
   }
 
@@ -86,13 +97,13 @@ function drawSideScrollingLevel(ctx, width, height, timestamp) {
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, width, height);
 
-  drawSideWallPanels(ctx, width, height, player.x * 0.06);
-  drawSideMachinery(ctx, width, height, player.x * 0.12);
-  drawSideCryoChambers(ctx, width, height, player.x * 0.2);
-  drawSidePipes(ctx, width, height, player.x * 0.27);
-  drawSideStorageContainers(ctx, width, floorY, player.x * 0.34);
+  drawSideWallPanels(ctx, width, height, camera.x * 0.06);
+  drawSideMachinery(ctx, width, height, camera.x * 0.12);
+  drawSideCryoChambers(ctx, width, height, camera.x * 0.2);
+  drawSidePipes(ctx, width, height, camera.x * 0.27);
+  drawSideStorageContainers(ctx, width, floorY, camera.x * 0.34);
   drawFrost(ctx, width, floorY, unit);
-  drawSideMetalFloor(ctx, width, height, floorY);
+  drawSideMetalFloor(ctx, width, height, floorY, camera.x);
   drawIceParticles(ctx, width, height, timestamp);
 }
 
@@ -302,7 +313,7 @@ function drawSideStorageContainers(ctx, width, floorY, parallaxOffset) {
   }
 }
 
-function drawSideMetalFloor(ctx, width, height, floorY) {
+function drawSideMetalFloor(ctx, width, height, floorY, cameraX) {
   const floor = ctx.createLinearGradient(0, floorY, 0, height);
   floor.addColorStop(0, "#1b3945");
   floor.addColorStop(0.12, "#112832");
@@ -323,7 +334,7 @@ function drawSideMetalFloor(ctx, width, height, floorY) {
     ctx.stroke();
   }
   for (let plateIndex = 1; plateIndex < Math.ceil(width / 110); plateIndex += 1) {
-    const plateX = plateIndex * 110;
+    const plateX = plateIndex * 110 - (cameraX % 110);
     ctx.beginPath();
     ctx.moveTo(plateX, floorY + 8);
     ctx.lineTo(plateX, height);
@@ -604,16 +615,30 @@ function drawIceParticles(ctx, width, height, timestamp) {
   }
 }
 
-function getWalkways(width, height) {
-  return [
-    { x: width * 0.22, y: height * 0.82, width: Math.max(72, width * 0.16), height: 14 },
-    { x: width * 0.42, y: height * 0.7, width: Math.max(72, width * 0.16), height: 14 },
-    { x: width * 0.68, y: height * 0.82, width: Math.max(72, width * 0.16), height: 14 },
-  ];
+function getLevelWorldWidth(viewportWidth) {
+  return viewportWidth * 4;
 }
 
-function drawWalkways(ctx, width, height) {
-  for (const walkway of getWalkways(width, height)) {
+function getWalkways(width, height, worldWidth) {
+  const walkways = [];
+  const walkwayWidth = Math.max(72, width * 0.16);
+  const walkwaySpacing = width * 0.24;
+
+  for (let walkwayIndex = 0; ; walkwayIndex += 1) {
+    const walkwayX = width * 0.22 + walkwayIndex * walkwaySpacing;
+    if (walkwayX + walkwayWidth > worldWidth) break;
+    walkways.push({
+      x: walkwayX,
+      y: height * (walkwayIndex % 3 === 1 ? 0.7 : 0.82),
+      width: walkwayWidth,
+      height: 14,
+    });
+  }
+  return walkways;
+}
+
+function drawWalkways(ctx, width, height, worldWidth) {
+  for (const walkway of getWalkways(width, height, worldWidth)) {
     ctx.fillStyle = "rgba(4, 17, 26, 0.92)";
     ctx.fillRect(walkway.x, walkway.y, walkway.width, walkway.height + 13);
     ctx.fillStyle = "#304c59";
@@ -642,7 +667,7 @@ function drawWalkways(ctx, width, height) {
 
   const floorY = height - 28;
   ctx.fillStyle = "rgba(95, 220, 239, 0.65)";
-  ctx.fillRect(0, floorY, width, 2);
+  ctx.fillRect(0, floorY, worldWidth, 2);
 }
 
 function drawPlayer(ctx) {
@@ -759,6 +784,18 @@ function resetPlayer() {
   player.facing = 1;
   player.grounded = true;
   player.animationTime = 0;
+  camera.x = 0;
+}
+
+function updateCamera(width, delta) {
+  const worldWidth = getLevelWorldWidth(width);
+  const maxCameraX = Math.max(0, worldWidth - width);
+  const targetX = Math.min(
+    maxCameraX,
+    Math.max(0, player.x + player.width / 2 - width * 0.42)
+  );
+  const smoothing = 1 - Math.exp(-8 * delta);
+  camera.x = Math.min(maxCameraX, Math.max(0, camera.x + (targetX - camera.x) * smoothing));
 }
 
 function approach(currentValue, targetValue, maximumChange) {
@@ -853,22 +890,24 @@ function updatePlayer(delta, width, height) {
   const movingLeft = pressedKeys.has("ArrowLeft") || pressedKeys.has("KeyA");
   const movingRight = pressedKeys.has("ArrowRight") || pressedKeys.has("KeyD");
   const moveDirection = Number(movingRight) - Number(movingLeft);
-  const platforms = getWalkways(width, height);
+  const worldWidth = getLevelWorldWidth(width);
+  const platforms = getWalkways(width, height, worldWidth);
 
   updateHorizontalVelocity(player, moveDirection, boundedDelta);
   const previousX = player.x;
   player.x += player.velocityX * boundedDelta;
   resolveHorizontalCollisions(player, platforms, previousX);
-  resolveWorldBounds(player, width, height);
+  resolveWorldBounds(player, worldWidth, height);
 
   const previousY = player.y;
   player.velocityY += physicsConfig.gravity * boundedDelta;
   player.y += player.velocityY * boundedDelta;
   resolvePlatformCollisions(player, platforms, previousY);
   resolveGroundCollision(player, height - 28);
-  resolveWorldBounds(player, width, height);
+  resolveWorldBounds(player, worldWidth, height);
 
   player.animationTime += boundedDelta;
+  updateCamera(width, boundedDelta);
 }
 
 function handlePlayerKeyDown(event) {
