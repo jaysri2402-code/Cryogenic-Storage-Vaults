@@ -135,7 +135,7 @@
               <span class="objective-marker" aria-hidden="true"></span>
               <div>
                 <p class="menu-eyebrow">CURRENT OBJECTIVE</p>
-                <p>Route each filament to its matching pyrometer receiver.</p>
+                <p>Rebound each filament off the angled bumper into its matching pyrometer receiver.</p>
               </div>
             </div>
             <p id="level-status" class="level-status" role="status">Level 01 is ready.</p>
@@ -150,7 +150,20 @@
               </div>
               <p id="puzzle-progress" class="puzzle-progress" aria-label="Circuits activated">0 / 4</p>
             </header>
-            <p id="puzzle-instructions" class="puzzle-instructions">Select a filament, then route it to the receiver with the matching color.</p>
+            <p id="puzzle-instructions" class="puzzle-instructions">Select a filament and its matching receiver. Rotate the bumper until the trajectory locks, then launch.</p>
+            <div class="rebound-console">
+              <canvas id="rebound-canvas" role="img" aria-label="Energy projectile trajectory preview with an angled rebound bumper and four pyrometer receivers"></canvas>
+              <div class="rebound-controls">
+                <label class="bumper-control" for="bumper-angle">
+                  <span><strong>BUMPER ANGLE</strong><output id="bumper-angle-readout" for="bumper-angle">0°</output></span>
+                  <input id="bumper-angle" type="range" min="-18" max="18" step="1" value="0" aria-label="Rotate angled bumper" />
+                </label>
+                <button id="launch-projectile" class="launch-projectile" type="button" disabled>
+                  <span aria-hidden="true">↗</span> LAUNCH ENERGY
+                </button>
+              </div>
+              <p id="rebound-status" class="rebound-status" role="status" aria-live="polite">SELECT A FILAMENT AND RECEIVER TO BEGIN AIMING.</p>
+            </div>
             <div id="filament-board" class="filament-board">
               <div class="puzzle-column">
                 <p class="puzzle-column-label">FILAMENT FEEDS</p>
