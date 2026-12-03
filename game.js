@@ -581,7 +581,7 @@ class GameAudio {
 
   playTone(startFrequency, endFrequency, duration, waveform, volume, delay = 0) {
     const context = this.resumeContext();
-    if (!context || this.muted || this.paused || this.volume === 0) return;
+    if (!context || this.muted || this.paused || this.soundVolume === 0) return;
 
     const start = context.currentTime + delay;
     const oscillator = context.createOscillator();
@@ -632,7 +632,7 @@ class GameAudio {
 
   playWarning() {
     const context = this.resumeContext();
-    if (!context || this.muted || this.paused || this.volume === 0) return;
+    if (!context || this.muted || this.paused || this.soundVolume === 0) return;
     const now = context.currentTime;
     if (now - this.lastWarningAt < 0.6) return;
     this.lastWarningAt = now;
@@ -1308,6 +1308,7 @@ function selectFilament(color) {
   if (!activePuzzle || !hasAvailableReceiverForColor(activePuzzle, color)
     || energyProjectileSystem.hasActiveProjectiles) return;
   activePuzzle.selectedColor = activePuzzle.selectedColor === color ? null : color;
+  if (!activePuzzle.selectedColor) activePuzzle.selectedReceiverId = null;
   if (activePuzzle.selectedColor && activePuzzle.timeLimit > 0) {
     activePuzzle.timerStarted = true;
   }
