@@ -1134,6 +1134,8 @@ body {
 
 .pause-card {
   width: min(420px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
   padding: 26px;
   border: 1px solid rgba(98, 226, 245, 0.65);
   border-top: 2px solid var(--menu-cyan);
@@ -1157,6 +1159,18 @@ body {
 .pause-card .back-button {
   width: 100%;
   margin-top: 8px;
+}
+
+.fullscreen-status {
+  min-height: 14px;
+  margin: 10px 0 0;
+  color: #8da7b0;
+  font: 9px "DM Mono", monospace;
+  line-height: 1.5;
+}
+
+.pause-card .fullscreen-status {
+  margin: 8px 0 4px;
 }
 
 .interaction-hud {
@@ -2716,6 +2730,47 @@ body {
   background: rgba(5, 28, 39, 0.65);
 }
 
+.keyboard-settings,
+.fullscreen-settings {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid rgba(98, 226, 245, 0.24);
+  background: rgba(5, 28, 39, 0.65);
+}
+
+.settings-section-title {
+  margin: 0 0 10px;
+  color: #8fe9f3;
+  font: 9px "DM Mono", monospace;
+  letter-spacing: 0.08em;
+}
+
+.control-list {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+
+.control-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #b9cbd1;
+  font-size: 13px;
+}
+
+.control-list kbd {
+  padding: 4px 7px;
+  border: 1px solid rgba(122, 207, 228, 0.28);
+  background: rgba(1, 13, 20, 0.72);
+  color: #e2fbff;
+  font: 9px "DM Mono", monospace;
+  text-align: right;
+}
+
 .audio-setting-heading {
   display: flex;
   align-items: center;
@@ -2838,6 +2893,15 @@ body {
 .game-app.is-playing .menu-topbar,
 .game-app.is-playing .menu-footer {
   display: none;
+}
+
+.game-app.is-paused #level-view > :not(#pause-overlay),
+.game-app.is-paused #level-view > :not(#pause-overlay) *,
+.game-app.is-paused #level-view > :not(#pause-overlay)::before,
+.game-app.is-paused #level-view > :not(#pause-overlay)::after,
+.game-app.is-paused #level-view > :not(#pause-overlay) *::before,
+.game-app.is-paused #level-view > :not(#pause-overlay) *::after {
+  animation-play-state: paused;
 }
 
 .game-app.is-playing .level-view {

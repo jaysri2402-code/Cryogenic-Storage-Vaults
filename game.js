@@ -378,7 +378,8 @@ class GameAudio {
     this.effectsGain = null;
     this.musicBus = null;
     this.musicNodes = [];
-    this.volume = settings.audioVolume;
+    this.soundVolume = settings.soundVolume;
+    this.musicVolume = settings.musicVolume;
     this.muted = settings.audioMuted;
     this.paused = false;
     this.musicStarted = false;
@@ -406,6 +407,7 @@ class GameAudio {
       this.context = new AudioContextConstructor();
       this.masterGain = this.context.createGain();
       this.effectsGain = this.context.createGain();
+      this.effectsGain.gain.value = this.soundVolume;
       this.effectsGain.connect(this.masterGain);
       this.masterGain.connect(this.context.destination);
       this.updateMasterGain();
@@ -444,15 +446,26 @@ class GameAudio {
 
   updateMasterGain() {
     if (!this.masterGain || !this.context) return;
-    const target = this.muted || this.paused ? 0 : this.volume;
+    const target = this.muted || this.paused ? 0 : 1;
     const now = this.context.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
     this.masterGain.gain.setTargetAtTime(target, now, 0.04);
   }
 
-  setVolume(volume) {
-    this.volume = Math.max(0, Math.min(1, volume));
-    this.updateMasterGain();
+  setSoundVolume(volume) {
+    this.soundVolume = Math.max(0, Math.min(1, volume));
+    if (!this.effectsGain || !this.context) return;
+    const now = this.context.currentTime;
+    this.effectsGain.gain.cancelScheduledValues(now);
+    this.effectsGain.gain.setTargetAtTime(this.soundVolume, now, 0.04);
+  }
+
+  setMusicVolume(volume) {
+    this.musicVolume = Math.max(0, Math.min(1, volume));
+    if (!this.musicBus || !this.context) return;
+    const now = this.context.currentTime;
+    this.musicBus.gain.cancelScheduledValues(now);
+    this.musicBus.gain.setTargetAtTime(0.48 * this.musicVolume, now, 0.04);
   }
 
   setMuted(muted) {
@@ -462,6 +475,7 @@ class GameAudio {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
+    if (this.paused) this.stepElapsed = 0;
     this.updateMasterGain();
   }
 
@@ -477,7 +491,7 @@ class GameAudio {
     padFilter.connect(musicBus);
     musicBus.connect(this.masterGain);
     musicBus.gain.setValueAtTime(0.0001, context.currentTime);
-    musicBus.gain.setTargetAtTime(0.48, context.currentTime, 1.2);
+    musicBus.gain.setTargetAtTime(0.48 * this.musicVolume, context.currentTime, 1.2);
     this.musicBus = musicBus;
 
     const oscillators = [];
@@ -1437,7 +1451,7 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
 }
 
 function handleFilamentPuzzleClick(event) {
-  if (!activePuzzle || !(event.target instanceof Element)) return;
+  if (gamePaused || !levelActive || !activePuzzle || !(event.target instanceof Element)) return;
   const sourceButton = event.target.closest("[data-filament]");
   if (sourceButton && filamentSources.contains(sourceButton)) {
     selectFilament(sourceButton.dataset.filament);
@@ -3575,7 +3589,8 @@ function updatePlayer(delta, width, height) {
 }
 
 function updatePauseControls() {
-  pauseOverlay.hidden = !gamePaused;
+  pauseOverlay.hidden = !gamePaused || gameDialog.open;
+  gameApp.classList.toggle("is-paused", gamePaused);
   for (const element of levelView.children) {
     if (element !== pauseOverlay) element.inert = gamePaused;
   }
@@ -3603,6 +3618,12 @@ function toggleGamePause() {
 function handlePlayerKeyDown(event) {
   if (!levelActive || gameDialog.open) return;
   if (event.code === "Escape") {
+    if (document.fullscreenElement) return;
+    event.preventDefault();
+    if (!event.repeat) toggleGamePause();
+    return;
+  }
+  if (event.code === "KeyP") {
     event.preventDefault();
     if (!event.repeat) toggleGamePause();
     return;
@@ -3654,18 +3675,29 @@ function loadSettings() {
   const defaults = {
     reduceMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     highContrast: false,
-    audioVolume: 0.35,
+    soundVolume: 0.35,
+    musicVolume: 0.35,
     audioMuted: false,
   };
 
   try {
     const savedSettings = JSON.parse(localStorage.getItem("cryogenic-settings") || "{}") || {};
+    const legacyVolume = Number.isFinite(savedSettings.audioVolume)
+      ? Math.max(0, Math.min(1, savedSettings.audioVolume))
+      : null;
     return {
-      ...defaults,
-      ...savedSettings,
-      audioVolume: Number.isFinite(savedSettings.audioVolume)
-        ? Math.max(0, Math.min(1, savedSettings.audioVolume))
-        : defaults.audioVolume,
+      reduceMotion: typeof savedSettings.reduceMotion === "boolean"
+        ? savedSettings.reduceMotion
+        : defaults.reduceMotion,
+      highContrast: typeof savedSettings.highContrast === "boolean"
+        ? savedSettings.highContrast
+        : defaults.highContrast,
+      soundVolume: Number.isFinite(savedSettings.soundVolume)
+        ? Math.max(0, Math.min(1, savedSettings.soundVolume))
+        : legacyVolume === null ? defaults.soundVolume : legacyVolume,
+      musicVolume: Number.isFinite(savedSettings.musicVolume)
+        ? Math.max(0, Math.min(1, savedSettings.musicVolume))
+        : legacyVolume === null ? defaults.musicVolume : legacyVolume,
       audioMuted: typeof savedSettings.audioMuted === "boolean"
         ? savedSettings.audioMuted
         : defaults.audioMuted,
@@ -3686,7 +3718,8 @@ function saveSettings() {
 function applySettings() {
   gameApp.classList.toggle("menu-screen-reduce-motion", settings.reduceMotion);
   gameApp.classList.toggle("menu-screen-high-contrast", settings.highContrast);
-  gameAudio.setVolume(settings.audioVolume);
+  gameAudio.setSoundVolume(settings.soundVolume);
+  gameAudio.setMusicVolume(settings.musicVolume);
   gameAudio.setMuted(settings.audioMuted);
   updateAudioControls();
 
@@ -3724,13 +3757,55 @@ function updateAudioControls() {
       : "AUDIO UNAVAILABLE";
   }
 
-  const volumeInput = document.querySelector("#audio-volume");
-  const volumeOutput = document.querySelector("#audio-volume-value");
-  if (volumeInput) {
-    volumeInput.disabled = !available;
-    volumeInput.value = String(settings.audioVolume);
+  for (const [setting, inputId, outputId] of [
+    ["soundVolume", "sound-volume", "sound-volume-value"],
+    ["musicVolume", "music-volume", "music-volume-value"],
+  ]) {
+    const volumeInput = document.querySelector(`#${inputId}`);
+    const volumeOutput = document.querySelector(`#${outputId}`);
+    if (volumeInput) {
+      volumeInput.disabled = !available;
+      volumeInput.value = String(settings[setting]);
+    }
+    if (volumeOutput) {
+      volumeOutput.textContent = `${Math.round(settings[setting] * 100)}%`;
+    }
   }
-  if (volumeOutput) volumeOutput.textContent = `${Math.round(settings.audioVolume * 100)}%`;
+}
+
+function updateFullscreenControls(statusMessage) {
+  const isFullscreen = Boolean(document.fullscreenElement);
+  for (const button of document.querySelectorAll('[data-action="toggle-fullscreen"]')) {
+    button.setAttribute("aria-pressed", String(isFullscreen));
+    const label = button.querySelector("[data-fullscreen-label]");
+    if (label) label.textContent = isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen";
+  }
+  for (const status of document.querySelectorAll("[data-fullscreen-status]")) {
+    status.textContent = statusMessage || (isFullscreen ? "Fullscreen is active." : "Fullscreen is off.");
+  }
+}
+
+async function toggleFullscreen() {
+  updateFullscreenControls("Changing fullscreen mode...");
+  try {
+    if (document.fullscreenElement) {
+      if (typeof document.exitFullscreen !== "function") {
+        throw new Error("Fullscreen cannot be exited in this browser.");
+      }
+      await document.exitFullscreen();
+    } else {
+      const fullscreenTarget = document.documentElement;
+      if (typeof fullscreenTarget.requestFullscreen !== "function") {
+        throw new Error("Fullscreen is not supported in this browser.");
+      }
+      await fullscreenTarget.requestFullscreen();
+    }
+    updateFullscreenControls();
+  } catch (error) {
+    console.warn("Fullscreen could not be changed.", error);
+    const reason = error instanceof Error ? error.message : String(error);
+    updateFullscreenControls(`Fullscreen unavailable: ${reason}`);
+  }
 }
 
 function toggleAudioMute() {
@@ -3745,6 +3820,7 @@ function openDialog(title, kicker, content) {
   dialogKicker.innerHTML = `<span></span> ${kicker}`;
   dialogContent.innerHTML = content;
   gameDialog.showModal();
+  updatePauseControls();
 }
 
 function loadScoreProfile() {
@@ -4070,7 +4146,7 @@ function failTimedChallenge() {
 function openSettings() {
   openDialog(
     "Settings",
-    "AUDIO & DISPLAY",
+    "AUDIO // DISPLAY // CONTROLS",
     `<div class="settings-list">
       <label class="setting-row" for="reduce-motion">
         <span class="setting-copy"><strong>Reduce motion</strong><small>Limit snowfall and ambient animation.</small></span>
@@ -4081,21 +4157,46 @@ function openSettings() {
         <input id="high-contrast" type="checkbox" data-setting="highContrast" ${settings.highContrast ? "checked" : ""} />
       </label>
     </div>
-    <section class="audio-settings" aria-label="Audio settings">
+    <section class="audio-settings" aria-label="Sound effects settings">
       <div class="audio-setting-heading">
-        <strong>Sound volume</strong>
-        <output id="audio-volume-value" for="audio-volume">${Math.round(settings.audioVolume * 100)}%</output>
+        <strong>Sound effects</strong>
+        <output id="sound-volume-value" for="sound-volume">${Math.round(settings.soundVolume * 100)}%</output>
       </div>
-      <input id="audio-volume" class="audio-volume" type="range" min="0" max="1" step="0.01"
-        data-setting="audioVolume" value="${settings.audioVolume}" aria-label="Sound volume" />
+      <input id="sound-volume" class="audio-volume" type="range" min="0" max="1" step="0.01"
+        data-setting="soundVolume" value="${settings.soundVolume}" aria-label="Sound effects volume" />
+    </section>
+    <section class="audio-settings" aria-label="Music settings">
+      <div class="audio-setting-heading">
+        <strong>Background music</strong>
+        <output id="music-volume-value" for="music-volume">${Math.round(settings.musicVolume * 100)}%</output>
+      </div>
+      <input id="music-volume" class="audio-volume" type="range" min="0" max="1" step="0.01"
+        data-setting="musicVolume" value="${settings.musicVolume}" aria-label="Music volume" />
       <button id="settings-mute-button" class="audio-mute-button" type="button" data-action="toggle-audio-mute">
         ${settings.audioMuted ? "UNMUTE AUDIO" : "MUTE AUDIO"}
       </button>
-      <p class="dialog-note">Audio is synthesized locally. If Web Audio is unavailable, the game remains playable without sound.</p>
+      <p class="dialog-note">Mute or adjust each audio channel independently. Audio is synthesized locally; the game remains playable if Web Audio is unavailable.</p>
+    </section>
+    <section class="keyboard-settings" aria-label="Keyboard controls">
+      <h3 class="settings-section-title">KEYBOARD CONTROLS</h3>
+      <ul class="control-list">
+        <li><span>Move</span><kbd>A / D or ← / →</kbd></li>
+        <li><span>Jump</span><kbd>Space, W, or ↑</kbd></li>
+        <li><span>Interact</span><kbd>E</kbd></li>
+        <li><span>Pause / resume</span><kbd>Escape or P</kbd></li>
+      </ul>
+    </section>
+    <section class="fullscreen-settings" aria-label="Fullscreen setting">
+      <h3 class="settings-section-title">DISPLAY</h3>
+      <button class="audio-mute-button" type="button" data-action="toggle-fullscreen" aria-pressed="false">
+        <span data-fullscreen-label>Enter Fullscreen</span>
+      </button>
+      <p class="fullscreen-status" data-fullscreen-status role="status">Fullscreen is off.</p>
     </section>
     <p class="dialog-note">Preferences are saved in this browser.</p>`
   );
   updateAudioControls();
+  updateFullscreenControls();
 }
 
 function openHelp() {
@@ -4110,7 +4211,7 @@ function openHelp() {
       <li>Use the <strong>Pause</strong> control or <strong>Escape</strong> to pause and resume an operation.</li>
       <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
       <li><strong>Continue</strong> returns to your latest locally saved level.</li>
-      <li>      Adjust sound, motion, and contrast from <strong>Settings</strong>; mute audio from the in-game HUD.</li>
+      <li>Adjust sound effects, music, display, and keyboard reference from <strong>Settings</strong>; mute audio from the in-game HUD.</li>
     </ol>
     <p class="dialog-note">Each operation introduces a new mechanic: color matching, manual rebound aiming, kiln and core regulation, then frost hazards. Every filament must rebound before it can activate a matching receiver.</p>`
   );
@@ -4287,6 +4388,9 @@ function handleMenuAction(actionButton) {
     case "toggle-audio-mute":
       toggleAudioMute();
       break;
+    case "toggle-fullscreen":
+      toggleFullscreen();
+      break;
     case "close-panel":
       gameDialog.close();
       break;
@@ -4301,6 +4405,7 @@ document.addEventListener("click", (event) => {
 document.querySelector("#filament-board").addEventListener("click", handleFilamentPuzzleClick);
 
 bumperAngleInput.addEventListener("input", () => {
+  if (!levelActive || gamePaused) return;
   reboundGame.angle = Number(bumperAngleInput.value);
   bumperAngleReadout.textContent = `${reboundGame.angle}°`;
   updateReboundControls();
@@ -4308,7 +4413,7 @@ bumperAngleInput.addEventListener("input", () => {
 });
 
 launchProjectileButton.addEventListener("click", () => {
-  if (!activePuzzle || energyProjectileSystem.hasActiveProjectiles
+  if (!levelActive || gamePaused || !activePuzzle || energyProjectileSystem.hasActiveProjectiles
     || !activePuzzle.selectedColor
     || !activePuzzle.selectedReceiverId) return;
   const bounds = reboundCanvas.getBoundingClientRect();
@@ -4329,10 +4434,12 @@ launchProjectileButton.addEventListener("click", () => {
 });
 
 document.addEventListener("input", (event) => {
-  const settingInput = event.target.closest('[data-setting="audioVolume"]');
+  const settingInput = event.target.closest('[data-setting="soundVolume"], [data-setting="musicVolume"]');
   if (!settingInput) return;
-  settings.audioVolume = Number(settingInput.value);
-  gameAudio.setVolume(settings.audioVolume);
+  const setting = settingInput.dataset.setting;
+  settings[setting] = Number(settingInput.value);
+  if (setting === "soundVolume") gameAudio.setSoundVolume(settings.soundVolume);
+  else gameAudio.setMusicVolume(settings.musicVolume);
   saveSettings();
   updateAudioControls();
 });
@@ -4340,7 +4447,8 @@ document.addEventListener("input", (event) => {
 document.addEventListener("change", (event) => {
   const settingInput = event.target.closest("[data-setting]");
   if (!settingInput) return;
-  if (settingInput.dataset.setting === "audioVolume") return;
+  if (settingInput.dataset.setting === "soundVolume"
+    || settingInput.dataset.setting === "musicVolume") return;
 
   settings[settingInput.dataset.setting] = settingInput.checked;
   saveSettings();
@@ -4350,11 +4458,17 @@ document.addEventListener("change", (event) => {
 gameDialog.addEventListener("click", (event) => {
   if (event.target === gameDialog) gameDialog.close();
 });
+gameDialog.addEventListener("close", updatePauseControls);
 
 window.addEventListener("keydown", handlePlayerKeyDown);
 window.addEventListener("keyup", handlePlayerKeyUp);
 window.addEventListener("blur", () => pressedKeys.clear());
+document.addEventListener("fullscreenchange", () => updateFullscreenControls());
+document.addEventListener("fullscreenerror", () => {
+  updateFullscreenControls("Fullscreen request was denied by the browser.");
+});
 window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 applySettings();
+updateFullscreenControls();
 if (motionEnabled) requestAnimationFrame(animate);
