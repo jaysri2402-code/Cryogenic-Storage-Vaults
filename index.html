@@ -135,7 +135,7 @@
               <span class="objective-marker" aria-hidden="true"></span>
               <div>
                 <p class="menu-eyebrow">CURRENT OBJECTIVE</p>
-                <p>Rebound each filament off the angled bumper into its matching pyrometer receiver.</p>
+                <p>Rebound each filament into its matching receiver to bring its kiln zone into the safe operating range.</p>
               </div>
             </div>
             <p id="level-status" class="level-status" role="status">Level 01 is ready.</p>
@@ -180,6 +180,19 @@
             </p>
           </section>
         </div>
+        <section class="kiln-bank" aria-labelledby="kiln-bank-title">
+          <header class="kiln-bank-heading">
+            <div>
+              <p class="kiln-kicker"><span></span> THERMAL CONTROL // FOUR ZONE ARRAY</p>
+              <h3 id="kiln-bank-title">Kiln Regulation</h3>
+            </div>
+            <p id="kiln-zone-progress" class="kiln-zone-progress">0 / 4 REGULATED</p>
+          </header>
+          <p id="kiln-bank-status" class="kiln-bank-status" role="status" aria-live="polite">
+            No filament circuits active. Kilns at cryo standby.
+          </p>
+          <div id="kiln-zones" class="kiln-zones" aria-label="Kiln temperature zones"></div>
+        </section>
         <div class="level-footer">
           <span>FACILITY 09 <strong>//</strong> SECTOR 01</span>
           <span>ENVIRONMENTAL SYSTEMS <strong>STANDBY</strong></span>

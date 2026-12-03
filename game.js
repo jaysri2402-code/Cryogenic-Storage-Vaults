@@ -18,6 +18,9 @@ const puzzleConnections = document.querySelector("#puzzle-connections");
 const filamentFeedback = document.querySelector("#filament-feedback");
 const levelStatus = document.querySelector("#level-status");
 const environmentStatus = document.querySelector(".level-footer span:last-child strong");
+const kilnZonesContainer = document.querySelector("#kiln-zones");
+const kilnBankStatus = document.querySelector("#kiln-bank-status");
+const kilnZoneProgress = document.querySelector("#kiln-zone-progress");
 const reboundCanvas = document.querySelector("#rebound-canvas");
 const reboundContext = reboundCanvas.getContext("2d");
 const bumperAngleInput = document.querySelector("#bumper-angle");
@@ -60,6 +63,23 @@ const filamentColors = {
   green: { label: "GREEN", hex: "#65e98b", glow: "rgba(101, 233, 139, 0.72)" },
   yellow: { label: "YELLOW", hex: "#ffd15c", glow: "rgba(255, 209, 92, 0.72)" },
 };
+const kilnAmbientTemperature = -184.6;
+const kilnZoneConfig = [
+  { id: "kiln-01", label: "KILN 01", receiverId: "receiver-01", color: "green", required: 180 },
+  { id: "kiln-02", label: "KILN 02", receiverId: "receiver-02", color: "yellow", required: 240 },
+  { id: "kiln-03", label: "KILN 03", receiverId: "receiver-03", color: "red", required: 300 },
+  { id: "kiln-04", label: "KILN 04", receiverId: "receiver-04", color: "blue", required: 360 },
+];
+const kilnZones = kilnZoneConfig.map((zone) => ({
+  ...zone,
+  safeMin: zone.required - 12,
+  safeMax: zone.required + 12,
+  current: kilnAmbientTemperature,
+  circuitActive: false,
+  phase: "locked",
+  elements: null,
+}));
+let kilnDisplayTimer = 0;
 
 class EnergyProjectile {
   constructor(color, targetReceiverId, origin, speed = 360) {
@@ -268,7 +288,7 @@ const energyProjectileSystem = new EnergyProjectileSystem();
 const filamentPuzzleLevels = {
   1: {
     title: "Frost-Valve Array",
-    instructions: "Select a filament and its matching receiver. Rotate the bumper until the trajectory locks, then launch.",
+    instructions: "Route each filament to its matching receiver to activate and regulate its kiln zone.",
     filaments: ["red", "blue", "green", "yellow"],
     receivers: [
       { id: "receiver-01", label: "RECEIVER 01", color: "green" },
@@ -304,6 +324,201 @@ function createFilamentPuzzle(config) {
     sourceButtons: new Map(),
     receiverButtons: new Map(),
   };
+}
+
+function createKilnZoneCard(zone) {
+  const definition = filamentColors[zone.color];
+  const card = document.createElement("article");
+  card.className = "kiln-zone";
+  card.dataset.kiln = zone.id;
+  card.dataset.state = zone.phase;
+  card.style.setProperty("--kiln-color", definition.hex);
+
+  const heading = document.createElement("header");
+  heading.className = "kiln-zone-heading";
+  const name = document.createElement("h4");
+  name.className = "kiln-zone-name";
+  name.textContent = zone.label;
+  const circuit = document.createElement("span");
+  circuit.className = "kiln-zone-circuit";
+  circuit.textContent = `${definition.label} CIRCUIT`;
+  heading.append(name, circuit);
+
+  const state = document.createElement("p");
+  state.className = "kiln-zone-state";
+
+  const temperatureRow = document.createElement("div");
+  temperatureRow.className = "kiln-temperature-row";
+  const currentBlock = document.createElement("div");
+  currentBlock.className = "kiln-current-block";
+  const currentLabel = document.createElement("span");
+  currentLabel.className = "kiln-value-label";
+  currentLabel.textContent = "CURRENT";
+  const current = document.createElement("strong");
+  current.className = "kiln-current-temperature";
+  const currentValue = document.createElement("span");
+  const unit = document.createElement("small");
+  unit.textContent = "°C";
+  current.append(currentValue, unit);
+  currentBlock.append(currentLabel, current);
+  const required = document.createElement("span");
+  required.className = "kiln-required-temperature";
+  required.append(document.createTextNode("REQUIRED"));
+  const requiredValue = document.createElement("strong");
+  requiredValue.textContent = `${zone.required}°C`;
+  required.append(requiredValue);
+  temperatureRow.append(currentBlock, required);
+
+  const meter = document.createElement("div");
+  meter.className = "kiln-meter";
+  meter.setAttribute("role", "meter");
+  meter.setAttribute("aria-label", `${zone.label} current temperature`);
+  const meterMin = -200;
+  const meterMax = zone.required + 30;
+  meter.setAttribute("aria-valuemin", String(meterMin));
+  meter.setAttribute("aria-valuemax", String(meterMax));
+  const safeBand = document.createElement("span");
+  safeBand.className = "kiln-meter-safe-band";
+  safeBand.setAttribute("aria-hidden", "true");
+  safeBand.style.left = `${((zone.safeMin - meterMin) / (meterMax - meterMin)) * 100}%`;
+  safeBand.style.width = `${((zone.safeMax - zone.safeMin) / (meterMax - meterMin)) * 100}%`;
+  const fill = document.createElement("span");
+  fill.className = "kiln-meter-fill";
+  fill.setAttribute("aria-hidden", "true");
+  meter.append(safeBand, fill);
+
+  const requirements = document.createElement("div");
+  requirements.className = "kiln-requirement-row";
+  const safeRange = document.createElement("span");
+  safeRange.className = "kiln-safe-range";
+  safeRange.textContent = `SAFE ${zone.safeMin}–${zone.safeMax}°C`;
+  const heaterRange = document.createElement("span");
+  heaterRange.textContent = `AUTO COOL ${zone.safeMax}°C`;
+  requirements.append(safeRange, heaterRange);
+
+  const warning = document.createElement("p");
+  warning.className = "kiln-overheat-warning";
+  warning.textContent = "OVERHEATING // AUTO COOLING ENGAGED";
+  warning.hidden = true;
+  const cooling = document.createElement("p");
+  cooling.className = "kiln-cooling-status";
+  card.append(heading, state, temperatureRow, meter, requirements, warning, cooling);
+
+  zone.elements = { card, state, currentValue, meter, fill, warning, cooling };
+  return card;
+}
+
+function renderKilnZones() {
+  kilnZonesContainer.replaceChildren(...kilnZones.map(createKilnZoneCard));
+  refreshKilnZoneReadouts();
+}
+
+function refreshKilnZoneReadouts() {
+  let activeCount = 0;
+  let regulatedCount = 0;
+  let overheatingCount = 0;
+
+  for (const zone of kilnZones) {
+    const elements = zone.elements;
+    if (!elements) continue;
+    const meterMin = -200;
+    const meterMax = zone.required + 30;
+    const temperatureRatio = Math.max(
+      0,
+      Math.min(1, (zone.current - meterMin) / (meterMax - meterMin))
+    );
+    const overheating = zone.current > zone.safeMax;
+    const coolingLabel = overheating
+      ? "AUTO COOLING // OVER SAFE LIMIT"
+      : zone.phase === "locked"
+        ? "COOLING // CIRCUIT LOCKED"
+        : zone.phase === "heating"
+          ? "HEATING // REGULATOR ACTIVE"
+          : zone.phase === "cooling"
+            ? "AUTO COOLING // RESTORING SETPOINT"
+            : "REGULATED // SAFE-RANGE HOLD";
+    const phaseLabel = overheating
+      ? "OVERHEAT WARNING"
+      : zone.phase === "locked"
+        ? "CIRCUIT OFF"
+        : zone.phase === "heating"
+          ? "HEATING"
+          : zone.phase === "cooling"
+            ? "COOLING"
+            : "REGULATED";
+
+    elements.card.dataset.state = overheating ? "overheating" : zone.phase;
+    elements.state.textContent = phaseLabel;
+    elements.currentValue.textContent = zone.current.toFixed(1);
+    elements.fill.style.width = `${temperatureRatio * 100}%`;
+    elements.warning.hidden = !overheating;
+    elements.cooling.dataset.state = zone.phase;
+    elements.cooling.textContent = coolingLabel;
+    elements.meter.setAttribute("aria-valuenow", zone.current.toFixed(1));
+    elements.meter.setAttribute(
+      "aria-valuetext",
+      `${zone.current.toFixed(1)} degrees Celsius; required ${zone.required}; safe range ${zone.safeMin} to ${zone.safeMax}`
+    );
+
+    if (zone.circuitActive) {
+      activeCount += 1;
+      if (zone.phase === "regulated") regulatedCount += 1;
+      if (overheating) overheatingCount += 1;
+    }
+  }
+
+  kilnZoneProgress.textContent = `${regulatedCount} / ${kilnZones.length} REGULATED`;
+  kilnBankStatus.textContent = activeCount === 0
+    ? "NO FILAMENT CIRCUITS ACTIVE // KILNS AT CRYO STANDBY."
+    : `${regulatedCount} / ${kilnZones.length} ZONES REGULATED // ${activeCount} CIRCUIT${activeCount === 1 ? "" : "S"} ACTIVE${overheatingCount ? ` // ${overheatingCount} OVERHEATING` : ""}.`;
+  environmentStatus.textContent = activeCount === 0
+    ? "STANDBY"
+    : regulatedCount === kilnZones.length
+      ? "ONLINE"
+      : overheatingCount
+        ? "COOLING"
+        : "REGULATING";
+}
+
+function resetKilnZones() {
+  for (const zone of kilnZones) {
+    zone.current = kilnAmbientTemperature;
+    zone.circuitActive = false;
+    zone.phase = "locked";
+  }
+  kilnDisplayTimer = 0;
+  renderKilnZones();
+}
+
+function activateKilnZone(receiverId) {
+  const zone = kilnZones.find((item) => item.receiverId === receiverId);
+  if (!zone || zone.circuitActive) return;
+  zone.circuitActive = true;
+  zone.phase = "heating";
+  refreshKilnZoneReadouts();
+}
+
+function updateKilnZones(delta) {
+  const step = Math.max(0, Math.min(delta, 0.04));
+  for (const zone of kilnZones) {
+    if (!zone.circuitActive) {
+      zone.current = approach(zone.current, kilnAmbientTemperature, 14 * step);
+    } else if (zone.phase === "heating") {
+      zone.current += 65 * step;
+      if (zone.current > zone.safeMax) zone.phase = "cooling";
+    } else if (zone.phase === "cooling") {
+      zone.current = Math.max(zone.required, zone.current - 24 * step);
+      if (zone.current <= zone.required) zone.phase = "regulated";
+    } else {
+      zone.current = approach(zone.current, zone.required, 8 * step);
+    }
+  }
+
+  kilnDisplayTimer += step;
+  if (kilnDisplayTimer >= 0.06) {
+    kilnDisplayTimer = 0;
+    refreshKilnZoneReadouts();
+  }
 }
 
 function createPuzzleLabel(tagName, className, text) {
@@ -549,6 +764,7 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
   activePuzzle.completedColors.add(color);
   activePuzzle.connections.set(receiverId, color);
   activePuzzle.warningConnections.delete(receiverId);
+  activateKilnZone(receiverId);
   if (activePuzzle.selectedColor === color) activePuzzle.selectedColor = null;
   activePuzzle.selectedReceiverId = null;
   clearTimeout(activePuzzle.warningTimers.get(receiverId));
@@ -562,13 +778,11 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
     filamentFeedback.textContent = "MATCH CONFIRMED // PYROMETER ARRAY ONLINE";
     reboundStatus.textContent = "ALL FOUR RECEIVERS ONLINE // REBOUND ARRAY RESTORED.";
     levelStatus.textContent = `All ${total} filament circuits are active.`;
-    environmentStatus.textContent = "ONLINE";
   } else {
     filamentFeedback.dataset.state = "success";
     filamentFeedback.textContent = `${filamentColors[color].label} matched. Circuit active (${completed}/${total}).`;
     reboundStatus.textContent = `${filamentColors[color].label} ENERGY RECEIVED AFTER REBOUND.`;
     levelStatus.textContent = `${completed} of ${total} filament circuits active.`;
-    environmentStatus.textContent = "REGULATING";
   }
   updateReboundControls();
 }
@@ -1831,6 +2045,7 @@ function animate(timestamp) {
   if (levelActive) updatePlayer(delta, bounds.width, bounds.height);
   if (levelActive) {
     updateEnergyProjectiles(delta);
+    updateKilnZones(delta);
     drawReboundPuzzle();
   }
   drawVaultScene(context, bounds.width, bounds.height, motionEnabled ? timestamp : 0);
@@ -1931,7 +2146,7 @@ function openHelp() {
       <li><strong>Continue</strong> returns to your latest locally saved level.</li>
       <li>Adjust motion and contrast from <strong>Settings</strong>.</li>
     </ol>
-    <p class="dialog-note">In the pyrometer puzzle, select a filament and its matching receiver, rotate the bumper until the trajectory preview locks, then launch. Every receiver requires an indirect rebound. Restore all four circuits.</p>`
+    <p class="dialog-note">Select each filament and its matching receiver, rotate the bumper until the trajectory preview locks, then launch. Every receiver requires an indirect rebound; matching circuits heat their kilns into the safe band, and the automatic cooler handles thermal overshoot.</p>`
   );
 }
 
@@ -1974,6 +2189,7 @@ function startLevel(level, isContinue = false) {
   missionView.hidden = true;
   exitView.hidden = true;
   levelView.hidden = false;
+  resetKilnZones();
   updateFilamentPuzzleDisplay(activePuzzle);
   resizeReboundCanvas();
   updateReboundControls();
