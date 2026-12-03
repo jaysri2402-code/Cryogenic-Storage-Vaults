@@ -15,6 +15,10 @@ window.CRYOGENIC_LEVELS = [
       frostHazards: false,
     },
     kilnReceiverIds: [],
+    collectibles: [
+      { id: "crystal-entry-01", type: "energy-crystal", label: "ENTRY ENERGY CRYSTAL", x: 0.38 },
+      { id: "repair-entry-01", type: "repair-component", label: "ENTRY REPAIR COMPONENT", x: 0.68 },
+    ],
     puzzle: null,
   },
   {
@@ -33,6 +37,10 @@ window.CRYOGENIC_LEVELS = [
       frostHazards: false,
     },
     kilnReceiverIds: [],
+    collectibles: [
+      { id: "chip-lab-01", type: "frozen-data-chip", label: "LAB DATA CHIP", x: 0.43 },
+      { id: "card-lab-01", type: "access-card", label: "LAB ACCESS CARD", x: 0.78 },
+    ],
     puzzle: {
       title: "Filament Test Array",
       instructions: "Select a filament and its matching receiver. The bumper auto-aims for this calibration test; launch to confirm each color match.",
@@ -59,6 +67,10 @@ window.CRYOGENIC_LEVELS = [
       frostHazards: false,
     },
     kilnReceiverIds: [],
+    collectibles: [
+      { id: "cell-rebound-01", type: "special-power-cell", label: "REFRACTION POWER CELL", x: 0.48 },
+      { id: "crystal-rebound-01", type: "energy-crystal", label: "REFRACTION ENERGY CRYSTAL", x: 0.82 },
+    ],
     puzzle: {
       title: "Rebound Calibration Array",
       instructions: "Select a matching filament and receiver, then tune the angled bumper until the indirect trajectory locks before launching.",
@@ -111,6 +123,21 @@ window.CRYOGENIC_LEVELS = [
         { id: "scan-04", x: 0.56, y: 0.56, facing: -1, range: 0.78, arc: 0.55, phase: 0.4 },
       ],
     },
+    collectibles: [
+      { id: "repair-kiln-01", type: "repair-component", label: "KILN REPAIR COMPONENT", x: 0.24 },
+    ],
+    secureStorages: [
+      {
+        id: "thermal-cache-04",
+        label: "THERMAL SUPPLY CACHE",
+        x: 0.76,
+        requiredCard: "card-lab-01",
+        contents: [
+          { id: "cell-cache-04", type: "special-power-cell", label: "THERMAL POWER CELL" },
+          { id: "chip-cache-04", type: "frozen-data-chip", label: "THERMAL DATA CHIP" },
+        ],
+      },
+    ],
     puzzle: {
       title: "Kiln Feed Array",
       instructions: "Five receivers include a repeat-color feed. Rebound each matching filament; track kiln temperatures and core condition. Multiple bumpers are active, and the 3-minute timer starts when you select a filament.",
@@ -184,6 +211,10 @@ window.CRYOGENIC_LEVELS = [
         { id: "scan-05b", x: 0.82, y: 0.62, facing: 1, range: 0.62, arc: 0.52, phase: 2.2 },
       ],
     },
+    collectibles: [
+      { id: "card-reactor-05", type: "access-card", label: "REACTOR ACCESS CARD", x: 0.32 },
+      { id: "chip-vault-05", type: "frozen-data-chip", label: "VAULT DATA CHIP", x: 0.68 },
+    ],
     puzzle: {
       title: "Core Stabilization Array",
       instructions: "Follow the color sequence RED → GREEN → BLUE → YELLOW → GREEN → YELLOW. Reuse matching feeds, avoid fracture warnings, stabilize all six kilns and cores, then open the vault. The 2:30 timer starts on your first filament selection.",
@@ -275,6 +306,21 @@ window.CRYOGENIC_LEVELS = [
         { id: "scan-06b", x: 0.7, y: 0.62, facing: -1, range: 0.7, arc: 0.58, phase: 1.8 },
       ],
     },
+    collectibles: [
+      { id: "card-thermal-06", type: "access-card", label: "THERMAL ACCESS CARD", x: 0.25 },
+    ],
+    secureStorages: [
+      {
+        id: "reactor-cache-06",
+        label: "REACTOR PARTS LOCKER",
+        x: 0.78,
+        requiredCard: "card-reactor-05",
+        contents: [
+          { id: "repair-cache-06", type: "repair-component", label: "REACTOR REPAIR KIT" },
+          { id: "cell-cache-06", type: "special-power-cell", label: "REACTOR POWER CELL" },
+        ],
+      },
+    ],
     environment: {
       theme: "reactor",
       label: "REACTOR CONTAINMENT",
@@ -364,6 +410,10 @@ window.CRYOGENIC_LEVELS = [
         { id: "scan-07b", x: 0.84, y: 0.64, facing: 1, range: 0.68, arc: 0.56, phase: 2.4 },
       ],
     },
+    collectibles: [
+      { id: "crystal-lab-07", type: "energy-crystal", label: "LAB ENERGY CRYSTAL", x: 0.33 },
+      { id: "repair-lab-07", type: "repair-component", label: "LAB REPAIR COMPONENT", x: 0.7 },
+    ],
     environment: {
       theme: "laboratory",
       label: "SPECTRAL TEST CELLS",
@@ -467,6 +517,21 @@ window.CRYOGENIC_LEVELS = [
         { id: "scan-08b", x: 0.68, y: 0.63, facing: -1, range: 0.72, arc: 0.6, phase: 2 },
       ],
     },
+    collectibles: [
+      { id: "card-nexus-08", type: "access-card", label: "NEXUS ACCESS CARD", x: 0.24 },
+      { id: "chip-thermal-08", type: "frozen-data-chip", label: "THERMAL DATA CHIP", x: 0.54 },
+    ],
+    secureStorages: [
+      {
+        id: "thermal-records-08",
+        label: "THERMAL RECORDS VAULT",
+        x: 0.78,
+        requiredCard: "card-thermal-06",
+        contents: [
+          { id: "chip-cache-08", type: "frozen-data-chip", label: "SEALED THERMAL ARCHIVE" },
+        ],
+      },
+    ],
     environment: {
       theme: "thermal",
       label: "HEAT EXCHANGE ARRAY",
@@ -571,6 +636,10 @@ window.CRYOGENIC_LEVELS = [
         { id: "scan-09c", x: 0.9, y: 0.55, facing: -1, range: 0.62, arc: 0.55, phase: 2.7 },
       ],
     },
+    collectibles: [
+      { id: "cell-passage-09", type: "special-power-cell", label: "PASSAGE POWER CELL", x: 0.34 },
+      { id: "crystal-passage-09", type: "energy-crystal", label: "PASSAGE ENERGY CRYSTAL", x: 0.7 },
+    ],
     environment: {
       theme: "ice-passage",
       label: "FRACTURE FIELD",
@@ -676,6 +745,21 @@ window.CRYOGENIC_LEVELS = [
         { id: "scan-10c", x: 0.87, y: 0.54, facing: -1, range: 0.68, arc: 0.58, phase: 2.9 },
       ],
     },
+    collectibles: [
+      { id: "repair-nexus-10", type: "repair-component", label: "NEXUS REPAIR COMPONENT", x: 0.34 },
+      { id: "chip-nexus-10", type: "frozen-data-chip", label: "NEXUS DATA CHIP", x: 0.54 },
+    ],
+    secureStorages: [
+      {
+        id: "nexus-cache-10",
+        label: "NEXUS CORE CACHE",
+        x: 0.72,
+        requiredCard: "card-nexus-08",
+        contents: [
+          { id: "crystal-cache-10", type: "energy-crystal", label: "NEXUS ENERGY CRYSTAL" },
+        ],
+      },
+    ],
     environment: {
       theme: "ultimate-core",
       label: "CRYOGENIC NEXUS",

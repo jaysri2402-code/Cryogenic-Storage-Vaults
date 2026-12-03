@@ -37,6 +37,8 @@ const hudPuzzleStatus = document.querySelector("#hud-puzzle-status");
 const pauseButton = document.querySelector("#pause-button");
 const pauseOverlay = document.querySelector("#pause-overlay");
 const pauseResumeButton = pauseOverlay.querySelector('[data-action="toggle-pause"]');
+const inventoryButton = document.querySelector("#inventory-button");
+const inventoryCounter = document.querySelector("#inventory-counter");
 const saveStatus = document.querySelector("#save-status");
 const interactionPrompt = document.querySelector("#interaction-prompt");
 const interactionFeedback = document.querySelector("#interaction-feedback");
@@ -71,6 +73,8 @@ let activePuzzle = null;
 let activeLevelConfig = null;
 let activeScoreRun = null;
 let securityFeedbackTimer = 0;
+let inventoryPausedGame = false;
+const collectibleEffects = [];
 let progressStorageAvailable = true;
 const levelConfigurations = window.CRYOGENIC_LEVELS;
 const securitySystem = new window.CryogenicSecuritySystem();
@@ -106,6 +110,13 @@ const filamentColors = {
   blue: { label: "BLUE", hex: "#56b9ff", glow: "rgba(86, 185, 255, 0.72)" },
   green: { label: "GREEN", hex: "#65e98b", glow: "rgba(101, 233, 139, 0.72)" },
   yellow: { label: "YELLOW", hex: "#ffd15c", glow: "rgba(255, 209, 92, 0.72)" },
+};
+const collectibleTypeDetails = {
+  "energy-crystal": { label: "ENERGY CRYSTALS", icon: "EC", color: "#6de9ff" },
+  "access-card": { label: "ACCESS CARDS", icon: "AC", color: "#ffd06d" },
+  "repair-component": { label: "REPAIR COMPONENTS", icon: "RC", color: "#9ce5a4" },
+  "frozen-data-chip": { label: "FROZEN DATA CHIPS", icon: "DC", color: "#bca2ff" },
+  "special-power-cell": { label: "SPECIAL POWER CELLS", icon: "PC", color: "#ff91c9" },
 };
 const scoreRules = {
   filamentConnection: 100,
@@ -154,6 +165,10 @@ const completedLevelIds = new Set(
 );
 let playerProgress = loadedProgress ? loadedProgress.playerProgress : null;
 let continueLevelId = loadedProgress ? loadedProgress.continueLevelId : null;
+const collectedItemIds = new Set(loadedProgress ? loadedProgress.inventoryItems : []);
+const unlockedStorageAreaIds = new Set(
+  loadedProgress ? loadedProgress.unlockedStorageAreas : []
+);
 const unlockImpliedByCompletion = completedLevelIds.size
   ? Math.max(...completedLevelIds) + 1
   : 1;
@@ -615,6 +630,11 @@ class GameAudio {
 
   playJump() {
     this.playTone(155, 310, 0.17, "sine", 0.075);
+  }
+
+  playCollect() {
+    this.playTone(520, 920, 0.19, "sine", 0.075);
+    this.playTone(740, 1120, 0.14, "triangle", 0.045, 0.05);
   }
 
   playProjectileLaunch() {
@@ -1903,6 +1923,7 @@ function drawVaultScene(ctx, width, height, timestamp = 0) {
     ctx.translate(-camera.x, 0);
     drawWalkways(ctx, width, height, worldWidth, timestamp);
     drawWorldInteractables(ctx, width, height, worldWidth, timestamp);
+    drawCollectibleEffects(ctx);
     securitySystem.draw(ctx, width, height, worldWidth, timestamp);
     drawPlayer(ctx, timestamp);
     ctx.restore();
@@ -3140,6 +3161,30 @@ function getWorldInteractables(width, height, worldWidth) {
     });
   }
 
+  for (const item of activeLevelConfig.collectibles || []) {
+    if (collectedItemIds.has(item.id)) continue;
+    objects.push({
+      id: item.id,
+      type: "collectible",
+      item,
+      x: worldWidth * item.x,
+      y: floorY - 30,
+      color: collectibleTypeDetails[item.type].color,
+      marker: collectibleTypeDetails[item.type].icon,
+    });
+  }
+
+  for (const area of activeLevelConfig.secureStorages || []) {
+    objects.push({
+      id: area.id,
+      type: "secure-storage",
+      area,
+      x: worldWidth * area.x,
+      y: floorY - 38,
+      color: unlockedStorageAreaIds.has(area.id) ? "#78e7ae" : "#ffd06d",
+    });
+  }
+
   if (activeLevelConfig.goal === "reach-door" || activeLevelConfig.goal === "open-vault") {
     objects.push({
       id: "cryogenic-storage-door",
@@ -3160,6 +3205,14 @@ function drawWorldInteractables(ctx, width, height, worldWidth, timestamp) {
   const floorY = height - 28;
   for (const object of getWorldInteractables(width, height, worldWidth)) {
     const isNearby = nearbyInteractable && nearbyInteractable.id === object.id;
+    if (object.type === "collectible") {
+      drawCollectible(ctx, object, isNearby, timestamp);
+      continue;
+    }
+    if (object.type === "secure-storage") {
+      drawSecureStorage(ctx, object, isNearby, timestamp);
+      continue;
+    }
     if (object.type === "storage-door") {
       drawInteractiveStorageDoor(ctx, object, floorY, isNearby, timestamp);
       continue;
@@ -3214,6 +3267,139 @@ function drawWorldInteractables(ctx, width, height, worldWidth, timestamp) {
     ctx.font = "6px 'DM Mono', monospace";
     ctx.textAlign = "center";
     ctx.fillText(object.marker, object.x, top - 5);
+    ctx.restore();
+  }
+}
+
+function drawCollectible(ctx, object, isNearby, timestamp) {
+  const details = collectibleTypeDetails[object.item.type];
+  const bob = motionEnabled
+    ? Math.sin(timestamp * 0.004 + object.item.id.length) * 3
+    : 0;
+  const y = object.y + bob;
+  ctx.save();
+  ctx.translate(object.x, y);
+  ctx.shadowColor = details.color;
+  ctx.shadowBlur = isNearby ? 20 : 11;
+  ctx.fillStyle = "rgba(4, 20, 29, 0.94)";
+  ctx.strokeStyle = details.color;
+  ctx.lineWidth = isNearby ? 2 : 1.4;
+
+  if (object.item.type === "energy-crystal") {
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(9, -3);
+    ctx.lineTo(6, 10);
+    ctx.lineTo(0, 14);
+    ctx.lineTo(-6, 10);
+    ctx.lineTo(-9, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#e9fcff";
+    ctx.fillRect(-1, -8, 2, 13);
+  } else if (object.item.type === "access-card") {
+    drawRoundRect(ctx, -13, -9, 26, 18, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = details.color;
+    ctx.fillRect(-8, -4, 8, 2);
+    ctx.fillRect(-8, 1, 15, 2);
+  } else if (object.item.type === "repair-component") {
+    ctx.fillRect(-10, -10, 20, 20);
+    ctx.strokeRect(-10, -10, 20, 20);
+    ctx.fillStyle = details.color;
+    ctx.fillRect(-3, -7, 6, 14);
+    ctx.fillRect(-7, -3, 14, 6);
+  } else if (object.item.type === "frozen-data-chip") {
+    ctx.fillRect(-10, -10, 20, 20);
+    ctx.strokeRect(-10, -10, 20, 20);
+    ctx.fillStyle = details.color;
+    ctx.fillRect(-5, -5, 10, 10);
+    ctx.fillStyle = "#071722";
+    ctx.fillRect(-2, -2, 4, 4);
+  } else {
+    drawRoundRect(ctx, -8, -12, 16, 24, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = details.color;
+    ctx.fillRect(-4, -15, 8, 3);
+    ctx.fillRect(-4, 1, 8, 2);
+    ctx.fillRect(-4, 7, 8, 2);
+  }
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#dff9fc";
+  ctx.font = "700 7px 'DM Mono', monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(details.icon, 0, 25);
+  ctx.restore();
+}
+
+function drawSecureStorage(ctx, object, isNearby, timestamp) {
+  const unlocked = unlockedStorageAreaIds.has(object.area.id);
+  const hasCard = collectedItemIds.has(object.area.requiredCard);
+  const accent = unlocked ? "#78e7ae" : hasCard ? "#72e4f2" : "#ffd06d";
+  const pulse = motionEnabled ? 0.5 + Math.sin(timestamp * 0.004) * 0.15 : 0.5;
+  const left = object.x - 24;
+  const top = object.y - 28;
+  ctx.save();
+  ctx.globalAlpha = 0.88 + pulse * 0.12;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = isNearby ? 18 : 8;
+  ctx.fillStyle = "#102a37";
+  ctx.fillRect(left, top, 48, 28);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = isNearby ? 2 : 1.2;
+  ctx.strokeRect(left, top, 48, 28);
+  ctx.fillStyle = unlocked ? "#133b39" : "#1a3039";
+  ctx.fillRect(left + 5, top + 5, 38, 18);
+  ctx.strokeStyle = "rgba(212, 245, 249, 0.42)";
+  ctx.strokeRect(left + 5, top + 5, 38, 18);
+  ctx.fillStyle = accent;
+  ctx.shadowBlur = 8;
+  ctx.fillRect(left + 20, top + 11, 8, 5);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#d7edf2";
+  ctx.font = "6px 'DM Mono', monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(unlocked ? "OPEN" : hasCard ? "CARD OK" : "LOCKED", object.x, top - 4);
+  ctx.fillStyle = isNearby ? "#ffffff" : "#c2dfe5";
+  ctx.fillText(object.area.label, object.x, top - 13);
+  ctx.restore();
+}
+
+function updateCollectibleEffects(delta) {
+  for (const effect of collectibleEffects) effect.elapsed += delta;
+  for (let index = collectibleEffects.length - 1; index >= 0; index -= 1) {
+    if (collectibleEffects[index].elapsed >= 0.65) collectibleEffects.splice(index, 1);
+  }
+}
+
+function drawCollectibleEffects(ctx) {
+  for (const effect of collectibleEffects) {
+    const progress = effect.elapsed / 0.65;
+    const details = collectibleTypeDetails[effect.type];
+    ctx.save();
+    ctx.globalAlpha = 1 - progress;
+    ctx.strokeStyle = details.color;
+    ctx.shadowColor = details.color;
+    ctx.shadowBlur = 10;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(effect.x, effect.y, 5 + progress * 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = details.color;
+    for (let particle = 0; particle < 8; particle += 1) {
+      const angle = particle * Math.PI / 4;
+      const distance = progress * 24;
+      ctx.fillRect(
+        effect.x + Math.cos(angle) * distance - 1.5,
+        effect.y + Math.sin(angle) * distance - 1.5,
+        3,
+        3
+      );
+    }
     ctx.restore();
   }
 }
@@ -3552,6 +3738,17 @@ function areAllZonesRegulated() {
 }
 
 function getInteractionPromptText(object) {
+  if (object.type === "collectible") {
+    return `E  //  COLLECT ${object.item.label}`;
+  }
+  if (object.type === "secure-storage") {
+    if (unlockedStorageAreaIds.has(object.area.id)) {
+      return `E  //  INSPECT ${object.area.label} // OPEN`;
+    }
+    return collectedItemIds.has(object.area.requiredCard)
+      ? `E  //  UNLOCK ${object.area.label} WITH ACCESS CARD`
+      : `E  //  ${object.area.label} LOCKED // ACCESS CARD REQUIRED`;
+  }
   if (object.type === "pyrometer-panel") return "E  //  OPEN PYROMETER CONTROL PANEL";
   if (object.type === "receiver") {
     if (activePuzzle.connections.has(object.receiver.id)) {
@@ -3710,6 +3907,61 @@ function inspectEnergyCore(zone) {
   showInteractionFeedback(message, inRange ? "success" : "warning");
 }
 
+function registerCollectible(item, x, y, playSound = true) {
+  if (collectedItemIds.has(item.id)) return false;
+  collectedItemIds.add(item.id);
+  if (motionEnabled) {
+    collectibleEffects.push({ type: item.type, x, y, elapsed: 0 });
+  }
+  if (playSound) gameAudio.playCollect();
+  updateInventoryHud();
+  return true;
+}
+
+function collectItem(object) {
+  if (!registerCollectible(object.item, object.x, object.y)) return;
+  const details = collectibleTypeDetails[object.item.type];
+  const count = [...collectedItemIds].filter((id) => (
+    getCollectibleDefinition(id).type === object.item.type
+  )).length;
+  showInteractionFeedback(
+    `${object.item.label} RECOVERED // ${details.label} ${count} ACQUIRED.`,
+    "success"
+  );
+}
+
+function interactWithSecureStorage(object) {
+  const area = object.area;
+  if (unlockedStorageAreaIds.has(area.id)) {
+    showInteractionFeedback(`${area.label} OPEN // SUPPLIES ALREADY RECOVERED.`, "success");
+    return;
+  }
+
+  if (!collectedItemIds.has(area.requiredCard)) {
+    const requiredCard = getCollectibleDefinition(area.requiredCard);
+    showInteractionFeedback(
+      `${area.label} LOCKED // ${requiredCard ? requiredCard.label : "MATCHING ACCESS CARD"} REQUIRED.`,
+      "warning"
+    );
+    gameAudio.playWarning();
+    return;
+  }
+
+  unlockedStorageAreaIds.add(area.id);
+  let recoveredCount = 0;
+  for (const [index, item] of area.contents.entries()) {
+    if (registerCollectible(item, object.x + index * 6, object.y - 10, false)) {
+      recoveredCount += 1;
+    }
+  }
+  gameAudio.playCollect();
+  updateInventoryHud();
+  showInteractionFeedback(
+    `${area.label} UNLOCKED // ${recoveredCount} ITEM${recoveredCount === 1 ? "" : "S"} RECOVERED.`,
+    "success"
+  );
+}
+
 function interactWithStorageDoor() {
   if (activeLevelConfig.goal === "open-vault"
     && !storageDoorOpen
@@ -3735,6 +3987,10 @@ function interactWithNearbyObject() {
   if (object.type === "pyrometer-panel") {
     focusInteractionPanel(filamentPuzzlePanel);
     showInteractionFeedback("PYROMETER CONTROL PANEL OPEN // SELECT A FILAMENT AND TARGET; A REBOUND IS REQUIRED.", "success");
+  } else if (object.type === "collectible") {
+    collectItem(object);
+  } else if (object.type === "secure-storage") {
+    interactWithSecureStorage(object);
   } else if (object.type === "receiver") {
     interactWithReceiver(object);
   } else if (object.type === "kiln-switch") {
@@ -3869,6 +4125,7 @@ function animate(timestamp) {
   if (levelActive && !gamePaused) {
     updatePlayer(delta, bounds.width, bounds.height);
     updateSecuritySystem(delta, bounds.width, bounds.height, getLevelWorldWidth(bounds.width));
+    updateCollectibleEffects(delta);
   }
   if (levelActive && !gamePaused) updatePuzzleTimer(delta);
   if (levelActive && !gamePaused) {
@@ -4091,6 +4348,100 @@ function normalizeScoreProfile(saved, strict = false) {
   return { totalScore, levels, badges };
 }
 
+function getCollectibleDefinitions() {
+  return levelConfigurations.flatMap((config) => [
+    ...(config.collectibles || []),
+    ...(config.secureStorages || []).flatMap((area) => area.contents || []),
+  ]);
+}
+
+function getCollectibleDefinition(id) {
+  return getCollectibleDefinitions().find((item) => item.id === id) || null;
+}
+
+function getSecureStorageDefinitions() {
+  return levelConfigurations.flatMap((config) => config.secureStorages || []);
+}
+
+function getInventoryCounts() {
+  const counts = Object.fromEntries(
+    Object.keys(collectibleTypeDetails).map((type) => [type, 0])
+  );
+  for (const id of collectedItemIds) {
+    const item = getCollectibleDefinition(id);
+    if (item) counts[item.type] += 1;
+  }
+  return counts;
+}
+
+function updateInventoryHud() {
+  const total = collectedItemIds.size;
+  const totalAvailable = getCollectibleDefinitions().length;
+  inventoryCounter.textContent = `ITEMS ${total}/${totalAvailable}`;
+  inventoryButton.setAttribute(
+    "aria-label",
+    `Open inventory, ${total} of ${totalAvailable} items collected`
+  );
+}
+
+function renderInventoryPanel() {
+  const catalog = getCollectibleDefinitions();
+  const counts = getInventoryCounts();
+  const ownedItems = catalog.filter((item) => collectedItemIds.has(item.id));
+  const categoryCards = Object.entries(collectibleTypeDetails).map(([type, details]) => {
+    const available = catalog.filter((item) => item.type === type).length;
+    return `<article class="inventory-count-card">
+      <span>${details.label}</span>
+      <strong>${counts[type]}/${available}</strong>
+    </article>`;
+  }).join("");
+  const itemRows = ownedItems.length
+    ? ownedItems.map((item) => {
+      const details = collectibleTypeDetails[item.type];
+      return `<li class="inventory-item">
+        <span class="inventory-item-icon" style="color:${details.color}">${details.icon}</span>
+        <span class="inventory-item-name">${item.label}<small class="inventory-item-type">${details.label}</small></span>
+        <span class="inventory-item-state">ACQUIRED</span>
+      </li>`;
+    }).join("")
+    : `<li class="inventory-empty">No items recovered yet. Approach a glowing item and press E to collect it.</li>`;
+  const storageRows = getSecureStorageDefinitions().map((area) => {
+    const unlocked = unlockedStorageAreaIds.has(area.id);
+    const hasCard = collectedItemIds.has(area.requiredCard);
+    const requiredCard = getCollectibleDefinition(area.requiredCard);
+    const status = unlocked ? "UNLOCKED" : hasCard ? "CARD READY" : "CARD REQUIRED";
+    return `<li class="inventory-item">
+      <span class="inventory-item-icon">${unlocked ? "OPEN" : "LOCK"}</span>
+      <span class="inventory-item-name">${area.label}<small class="inventory-item-type">${requiredCard ? requiredCard.label : "ACCESS CARD"}</small></span>
+      <span class="inventory-item-state">${status}</span>
+    </li>`;
+  }).join("");
+
+  return `<section class="inventory-panel">
+    <div class="inventory-summary"><strong>${collectedItemIds.size}/${catalog.length}</strong> UNIQUE ITEMS RECOVERED</div>
+    <div class="inventory-count-grid">${categoryCards}</div>
+    <h3 class="inventory-section-title">RECOVERED ITEMS</h3>
+    <ul class="inventory-item-list">${itemRows}</ul>
+    <h3 class="inventory-section-title">SECURED STORAGE AREAS</h3>
+    <ul class="inventory-item-list">${storageRows}</ul>
+    <p class="dialog-note">Access cards are reusable. Opened cache areas and recovered contents are saved locally.</p>
+  </section>`;
+}
+
+function openInventory() {
+  if (!levelActive) return;
+  inventoryPausedGame = !gamePaused;
+  if (inventoryPausedGame) {
+    gamePaused = true;
+    gameAudio.setPaused(true);
+    pressedKeys.clear();
+    clearInteractionHud();
+    lastFrameTime = 0;
+    updatePauseControls();
+  }
+  openDialog("Inventory", "RECOVERED MATERIALS", renderInventoryPanel());
+}
+
 function validatePlayerProgress(saved) {
   if (!isPlainObject(saved) || !Number.isInteger(saved.levelId)) return null;
   const config = levelConfigurations.find((item) => item.id === saved.levelId);
@@ -4242,10 +4593,31 @@ function validatePlayerProgress(saved) {
 }
 
 function validateProgressSave(saved) {
-  if (!isPlainObject(saved) || saved.version !== 1
+  if (!isPlainObject(saved) || ![1, 2].includes(saved.version)
     || !Number.isInteger(saved.unlockedLevel)
     || saved.unlockedLevel < 1
     || saved.unlockedLevel > levelConfigurations.length) return null;
+
+  const inventoryItems = saved.version === 1 && saved.inventoryItems === undefined
+    ? []
+    : saved.inventoryItems;
+  const unlockedStorageAreas = saved.version === 1 && saved.unlockedStorageAreas === undefined
+    ? []
+    : saved.unlockedStorageAreas;
+  const collectibleDefinitions = getCollectibleDefinitions();
+  const collectibleById = new Map(collectibleDefinitions.map((item) => [item.id, item]));
+  const storageAreas = getSecureStorageDefinitions();
+  const storageById = new Map(storageAreas.map((area) => [area.id, area]));
+  if (!Array.isArray(inventoryItems)
+    || new Set(inventoryItems).size !== inventoryItems.length
+    || inventoryItems.some((id) => !collectibleById.has(id))
+    || !Array.isArray(unlockedStorageAreas)
+    || new Set(unlockedStorageAreas).size !== unlockedStorageAreas.length
+    || unlockedStorageAreas.some((id) => !storageById.has(id))) return null;
+  const inventorySet = new Set(inventoryItems);
+  if (unlockedStorageAreas.some((id) => (
+    !inventorySet.has(storageById.get(id).requiredCard)
+  ))) return null;
 
   const profile = normalizeScoreProfile(saved.scoreProfile, true);
   const knownLevelIds = new Set(levelConfigurations.map((config) => config.id));
@@ -4279,7 +4651,7 @@ function validateProgressSave(saved) {
     || (playerSnapshot && saved.continueLevelId !== playerSnapshot.levelId)) return null;
 
   return {
-    version: 1,
+    version: 2,
     unlockedLevel: saved.unlockedLevel,
     completedLevels: [...completed].map(Number).sort((a, b) => a - b),
     totalScore: profile.totalScore,
@@ -4287,6 +4659,8 @@ function validateProgressSave(saved) {
     scoreProfile: profile,
     playerProgress: playerSnapshot,
     continueLevelId: saved.continueLevelId,
+    inventoryItems: [...inventoryItems].sort(),
+    unlockedStorageAreas: [...unlockedStorageAreas].sort(),
   };
 }
 
@@ -4450,7 +4824,7 @@ function restorePlayerProgress(snapshot) {
 function saveProgressData() {
   if (!progressStorageAvailable) return false;
   const payload = {
-    version: 1,
+    version: 2,
     unlockedLevel: highestUnlockedLevel,
     completedLevels: [...completedLevelIds].sort((a, b) => a - b),
     totalScore: scoreProfile.totalScore,
@@ -4462,6 +4836,8 @@ function saveProgressData() {
     },
     playerProgress,
     continueLevelId,
+    inventoryItems: [...collectedItemIds].sort(),
+    unlockedStorageAreas: [...unlockedStorageAreaIds].sort(),
   };
   const validated = validateProgressSave(payload);
   if (!validated) {
@@ -4942,6 +5318,10 @@ function resetGameProgress() {
   scoreProfile.totalScore = 0;
   scoreProfile.levels = {};
   scoreProfile.badges = [];
+  collectedItemIds.clear();
+  unlockedStorageAreaIds.clear();
+  collectibleEffects.length = 0;
+  updateInventoryHud();
   levelActive = false;
   gamePaused = false;
   activePuzzle = null;
@@ -4971,6 +5351,7 @@ function openHelp() {
       <li>Press <strong>Start Mission</strong> to enter the Frozen Entry Chamber.</li>
       <li>Move with <strong>A/D</strong> or the arrow keys; jump with <strong>Space</strong>, <strong>W</strong>, or Up.</li>
       <li>Press <strong>E</strong> near a lit object to use pyrometer panels, receivers, kiln switches, core monitors, and storage doors.</li>
+      <li>Press <strong>E</strong> near glowing supplies to collect them. View item counts in the HUD inventory; reusable access cards open optional storage caches.</li>
       <li>Use the <strong>Pause</strong> control or <strong>Escape</strong> to pause and resume an operation.</li>
       <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
       <li><strong>Continue Game</strong> restores your latest local checkpoint, puzzle, kiln, and score progress.</li>
@@ -5013,6 +5394,7 @@ function startLevel(level, isContinue = false, resumeSnapshot = null) {
   activeLevelConfig = config;
   securitySystem.reset(config.security || null);
   securityFeedbackTimer = 0;
+  collectibleEffects.length = 0;
   activeScoreRun = createScoreRun(config);
   renderScoreHud();
   reboundGame.angle = 0;
@@ -5033,9 +5415,15 @@ function startLevel(level, isContinue = false, resumeSnapshot = null) {
   levelFooterSector.textContent = `SECTOR ${String(config.id).padStart(2, "0")}`;
   levelKicker.textContent = config.kicker;
   levelTitle.textContent = config.title;
-  levelObjective.textContent = config.security
-    ? `${config.objective} Watch moving security units and sweep cones; contact causes a brief knockback without resetting puzzle progress.`
-    : config.objective;
+  const objectiveNotes = [];
+  if ((config.collectibles && config.collectibles.length)
+    || (config.secureStorages && config.secureStorages.length)) {
+    objectiveNotes.push("Press E near glowing supplies; collected access cards open optional storage caches.");
+  }
+  if (config.security) {
+    objectiveNotes.push("Avoid moving security units and sweep cones; contact causes brief knockback.");
+  }
+  levelObjective.textContent = [config.objective, ...objectiveNotes].join(" ");
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = "SELECT A FILAMENT AND RECEIVER TO BEGIN AIMING.";
   activePuzzle = config.puzzle
@@ -5072,6 +5460,7 @@ function startLevel(level, isContinue = false, resumeSnapshot = null) {
   levelStatus.textContent = isContinue
     ? `Saved session restored. Level ${String(config.id).padStart(2, "0")}: ${config.title}.`
     : `Level ${String(config.id).padStart(2, "0")} started: ${config.title}.`;
+  updateInventoryHud();
   savePlayerProgress();
   canvas.focus({ preventScroll: true });
   if (!motionEnabled) requestAnimationFrame(animate);
@@ -5124,6 +5513,9 @@ function handleMenuAction(actionButton) {
       break;
     case "settings":
       openSettings();
+      break;
+    case "inventory":
+      openInventory();
       break;
     case "reset-progress":
       confirmProgressReset();
@@ -5250,7 +5642,15 @@ document.addEventListener("change", (event) => {
 gameDialog.addEventListener("click", (event) => {
   if (event.target === gameDialog) gameDialog.close();
 });
-gameDialog.addEventListener("close", updatePauseControls);
+gameDialog.addEventListener("close", () => {
+  if (inventoryPausedGame) {
+    inventoryPausedGame = false;
+    gamePaused = false;
+    gameAudio.setPaused(false);
+    if (levelActive) savePlayerProgress();
+  }
+  updatePauseControls();
+});
 
 window.addEventListener("keydown", handlePlayerKeyDown);
 window.addEventListener("keyup", handlePlayerKeyUp);
@@ -5269,5 +5669,6 @@ window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 applySettings();
 updateFullscreenControls();
+updateInventoryHud();
 updateContinueButton();
 if (motionEnabled) requestAnimationFrame(animate);

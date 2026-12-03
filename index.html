@@ -163,6 +163,9 @@
               <button id="sound-toggle-button" class="hud-button" type="button" data-action="toggle-audio-mute" aria-label="Mute audio" aria-pressed="false">
                 <span data-sound-icon aria-hidden="true">♫</span><span data-sound-label>SOUND ON</span>
               </button>
+              <button id="inventory-button" class="hud-button inventory-button" type="button" data-action="inventory" aria-label="Open inventory, 0 items collected">
+                <span aria-hidden="true">INV</span><span id="inventory-counter">INVENTORY 0</span>
+              </button>
               <button class="back-button hud-menu-button" type="button" data-action="menu">
                 <span aria-hidden="true">&#8592;</span> Main Menu
               </button>
@@ -181,6 +184,11 @@
             <button class="menu-action menu-action-primary" type="button" data-action="toggle-pause">
               <span class="action-index" aria-hidden="true">▶</span>
               <span class="action-label">Resume Operation</span>
+              <span class="action-arrow" aria-hidden="true">&#8594;</span>
+            </button>
+            <button class="menu-action" type="button" data-action="inventory">
+              <span class="action-index" aria-hidden="true">INV</span>
+              <span class="action-label">View Inventory</span>
               <span class="action-arrow" aria-hidden="true">&#8594;</span>
             </button>
             <button class="menu-action" type="button" data-action="retry-level">
