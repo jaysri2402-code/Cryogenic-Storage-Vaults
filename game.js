@@ -77,6 +77,7 @@ const kilnZones = kilnZoneConfig.map((zone) => ({
   current: kilnAmbientTemperature,
   circuitActive: false,
   phase: "locked",
+  coreCondition: 100,
   elements: null,
 }));
 let kilnDisplayTimer = 0;
@@ -326,6 +327,12 @@ function createFilamentPuzzle(config) {
   };
 }
 
+function getCoreSafeRange(zone) {
+  return zone.circuitActive
+    ? { min: zone.required - 6, max: zone.required + 6 }
+    : { min: kilnAmbientTemperature - 6, max: kilnAmbientTemperature + 6 };
+}
+
 function createKilnZoneCard(zone) {
   const definition = filamentColors[zone.color];
   const card = document.createElement("article");
@@ -396,15 +403,73 @@ function createKilnZoneCard(zone) {
   heaterRange.textContent = `AUTO COOL ${zone.safeMax}°C`;
   requirements.append(safeRange, heaterRange);
 
+  const core = document.createElement("section");
+  core.className = "kiln-core";
+  core.dataset.state = "cryo-stable";
+  const coreIcon = document.createElement("span");
+  coreIcon.className = "kiln-core-icon";
+  coreIcon.setAttribute("aria-hidden", "true");
+  const coreOrb = document.createElement("span");
+  coreOrb.className = "kiln-core-orb";
+  coreIcon.append(coreOrb);
+
+  const coreDetails = document.createElement("div");
+  coreDetails.className = "kiln-core-details";
+  const coreHeading = document.createElement("div");
+  coreHeading.className = "kiln-core-heading";
+  const coreName = document.createElement("strong");
+  coreName.textContent = "ENERGY CORE";
+  const coreCondition = document.createElement("span");
+  coreCondition.className = "kiln-core-condition";
+  const coreState = document.createElement("p");
+  coreState.className = "kiln-core-state";
+  const coreMeter = document.createElement("div");
+  coreMeter.className = "kiln-core-meter";
+  coreMeter.setAttribute("role", "meter");
+  coreMeter.setAttribute("aria-label", `${zone.label} energy core condition`);
+  coreMeter.setAttribute("aria-valuemin", "0");
+  coreMeter.setAttribute("aria-valuemax", "100");
+  const coreMeterFill = document.createElement("span");
+  coreMeterFill.setAttribute("aria-hidden", "true");
+  coreMeter.append(coreMeterFill);
+  coreHeading.append(coreName, coreCondition);
+  const coreSensitivity = document.createElement("p");
+  coreSensitivity.className = "kiln-core-sensitivity";
+  coreSensitivity.textContent = "HIGH SENSITIVITY // ±6°C TOLERANCE";
+  const coreSafeRange = document.createElement("p");
+  coreSafeRange.className = "kiln-core-safe-range";
+  coreDetails.append(coreHeading, coreState, coreMeter, coreSensitivity, coreSafeRange);
+  const coreWarning = document.createElement("p");
+  coreWarning.className = "kiln-core-warning";
+  coreWarning.setAttribute("role", "status");
+  coreWarning.setAttribute("aria-live", "polite");
+  coreWarning.hidden = true;
+  core.append(coreIcon, coreDetails, coreWarning);
+
   const warning = document.createElement("p");
   warning.className = "kiln-overheat-warning";
   warning.textContent = "OVERHEATING // AUTO COOLING ENGAGED";
   warning.hidden = true;
   const cooling = document.createElement("p");
   cooling.className = "kiln-cooling-status";
-  card.append(heading, state, temperatureRow, meter, requirements, warning, cooling);
+  card.append(heading, state, temperatureRow, meter, requirements, core, warning, cooling);
 
-  zone.elements = { card, state, currentValue, meter, fill, warning, cooling };
+  zone.elements = {
+    card,
+    state,
+    currentValue,
+    meter,
+    fill,
+    warning,
+    cooling,
+    core,
+    coreCondition,
+    coreState,
+    coreMeter,
+    coreMeterFill,
+    coreSafeRange,
+    coreWarning,
+  };
   return card;
 }
 
@@ -428,6 +493,16 @@ function refreshKilnZoneReadouts() {
       Math.min(1, (zone.current - meterMin) / (meterMax - meterMin))
     );
     const overheating = zone.current > zone.safeMax;
+    const coreRange = getCoreSafeRange(zone);
+    const coreInRange = zone.current >= coreRange.min && zone.current <= coreRange.max;
+    const coreOverheating = zone.circuitActive && zone.current > coreRange.max;
+    const coreState = !zone.circuitActive && coreInRange
+      ? "cryo-stable"
+      : coreOverheating
+        ? "overheating"
+        : coreInRange
+          ? "stable"
+          : "unstable";
     const coolingLabel = overheating
       ? "AUTO COOLING // OVER SAFE LIMIT"
       : zone.phase === "locked"
@@ -459,6 +534,30 @@ function refreshKilnZoneReadouts() {
       "aria-valuetext",
       `${zone.current.toFixed(1)} degrees Celsius; required ${zone.required}; safe range ${zone.safeMin} to ${zone.safeMax}`
     );
+    elements.core.dataset.state = coreState;
+    elements.coreCondition.textContent = `${Math.round(zone.coreCondition)}% CONDITION`;
+    elements.coreState.textContent = coreState === "cryo-stable"
+      ? "CRYO-STABLE"
+      : coreState === "stable"
+        ? "STABLE"
+        : coreState === "overheating"
+          ? "UNSTABLE // OVERHEATING"
+          : zone.current < coreRange.min
+            ? "UNSTABLE // BELOW SAFE RANGE"
+            : "UNSTABLE // ABOVE SAFE RANGE";
+    elements.coreMeterFill.style.width = `${zone.coreCondition}%`;
+    elements.coreMeter.setAttribute("aria-valuenow", zone.coreCondition.toFixed(1));
+    elements.coreMeter.setAttribute("aria-valuetext", `${Math.round(zone.coreCondition)} percent condition`);
+    elements.coreSafeRange.textContent = `CORE SAFE ${coreRange.min.toFixed(1)}–${coreRange.max.toFixed(1)}°C`;
+    elements.coreWarning.hidden = coreState === "cryo-stable" || coreState === "stable";
+    const coreWarningText = coreOverheating
+      ? "CORE DAMAGE WARNING // TEMPERATURE ABOVE SAFE RANGE."
+      : coreState === "unstable"
+        ? `CORE DAMAGE WARNING // TEMPERATURE ${zone.current < coreRange.min ? "BELOW" : "ABOVE"} SAFE RANGE.`
+        : "";
+    if (elements.coreWarning.textContent !== coreWarningText) {
+      elements.coreWarning.textContent = coreWarningText;
+    }
 
     if (zone.circuitActive) {
       activeCount += 1;
@@ -485,6 +584,7 @@ function resetKilnZones() {
     zone.current = kilnAmbientTemperature;
     zone.circuitActive = false;
     zone.phase = "locked";
+    zone.coreCondition = 100;
   }
   kilnDisplayTimer = 0;
   renderKilnZones();
@@ -511,6 +611,17 @@ function updateKilnZones(delta) {
       if (zone.current <= zone.required) zone.phase = "regulated";
     } else {
       zone.current = approach(zone.current, zone.required, 8 * step);
+    }
+
+    const coreRange = getCoreSafeRange(zone);
+    const coreInRange = zone.current >= coreRange.min && zone.current <= coreRange.max;
+    if (zone.circuitActive && !coreInRange) {
+      zone.coreCondition = Math.max(
+        0,
+        zone.coreCondition - (zone.current > coreRange.max ? 8 : 2.5) * step
+      );
+    } else {
+      zone.coreCondition = Math.min(100, zone.coreCondition + 4 * step);
     }
   }
 

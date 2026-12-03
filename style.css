@@ -1690,6 +1690,184 @@ body {
   transition: width 120ms linear;
 }
 
+.kiln-core {
+  margin-top: 10px;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  border: 1px solid rgba(123, 194, 210, 0.18);
+  background: rgba(6, 25, 36, 0.78);
+}
+
+.kiln-core[data-state="stable"],
+.kiln-core[data-state="cryo-stable"] {
+  border-color: color-mix(in srgb, var(--kiln-color) 38%, transparent);
+}
+
+.kiln-core[data-state="unstable"] {
+  border-color: rgba(244, 179, 91, 0.52);
+  background: rgba(58, 42, 24, 0.3);
+}
+
+.kiln-core[data-state="overheating"] {
+  border-color: rgba(255, 91, 87, 0.82);
+  background: rgba(71, 23, 28, 0.46);
+  box-shadow: 0 0 12px rgba(255, 76, 70, 0.12);
+}
+
+.kiln-core-icon {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(153, 212, 222, 0.28);
+  border-radius: 50%;
+}
+
+.kiln-core-icon::before,
+.kiln-core-icon::after {
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--kiln-color);
+  border-radius: 50%;
+  content: "";
+}
+
+.kiln-core-icon::before {
+  opacity: 0.7;
+  animation: core-orbit 8s linear infinite;
+}
+
+.kiln-core-icon::after {
+  inset: 0;
+  border-color: rgba(185, 225, 233, 0.35);
+  transform: scaleX(0.52);
+}
+
+.kiln-core-orb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--kiln-color);
+  box-shadow: 0 0 6px var(--kiln-color), 0 0 13px var(--kiln-color);
+  animation: core-stable-pulse 2.4s ease-in-out infinite;
+}
+
+.kiln-core[data-state="unstable"] .kiln-core-icon::before {
+  border-color: #f3b35b;
+  animation-duration: 1.2s;
+}
+
+.kiln-core[data-state="unstable"] .kiln-core-orb {
+  background: #f3b35b;
+  box-shadow: 0 0 8px rgba(243, 179, 91, 0.9), 0 0 15px rgba(243, 179, 91, 0.56);
+  animation: core-unstable-flicker 520ms steps(2, end) infinite;
+}
+
+.kiln-core[data-state="overheating"] .kiln-core-icon::before {
+  border-color: #ff5b57;
+  animation-duration: 550ms;
+}
+
+.kiln-core[data-state="overheating"] .kiln-core-orb {
+  background: #ff5b57;
+  box-shadow: 0 0 10px rgba(255, 91, 87, 0.95), 0 0 18px rgba(255, 91, 87, 0.68);
+  animation: core-unstable-flicker 260ms steps(2, end) infinite;
+}
+
+.kiln-core-details {
+  min-width: 0;
+}
+
+.kiln-core-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.kiln-core-heading strong {
+  color: #b7cdd2;
+  font: 8px "DM Mono", monospace;
+  letter-spacing: 0.04em;
+}
+
+.kiln-core-condition {
+  color: #a4bbc1;
+  font: 7px "DM Mono", monospace;
+  white-space: nowrap;
+}
+
+.kiln-core-state {
+  margin: 4px 0 0;
+  color: #8da7af;
+  font: 7px "DM Mono", monospace;
+  letter-spacing: 0.04em;
+}
+
+.kiln-core[data-state="stable"] .kiln-core-state,
+.kiln-core[data-state="cryo-stable"] .kiln-core-state {
+  color: #9af0b2;
+}
+
+.kiln-core[data-state="unstable"] .kiln-core-state {
+  color: #f3c27f;
+}
+
+.kiln-core[data-state="overheating"] .kiln-core-state {
+  color: #ffaaa4;
+}
+
+.kiln-core-meter {
+  height: 4px;
+  margin-top: 5px;
+  overflow: hidden;
+  background: rgba(142, 175, 183, 0.18);
+}
+
+.kiln-core-meter span {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: linear-gradient(90deg, #57c8df, var(--kiln-color));
+  box-shadow: 0 0 7px var(--kiln-color);
+  transition: width 180ms ease;
+}
+
+.kiln-core[data-state="unstable"] .kiln-core-meter span,
+.kiln-core[data-state="overheating"] .kiln-core-meter span {
+  background: linear-gradient(90deg, #f3b35b, #ff5757);
+  box-shadow: 0 0 7px rgba(255, 87, 87, 0.72);
+}
+
+.kiln-core-sensitivity,
+.kiln-core-safe-range {
+  margin: 5px 0 0;
+  color: #78959e;
+  font: 6px "DM Mono", monospace;
+  letter-spacing: 0.025em;
+}
+
+.kiln-core-safe-range {
+  color: #9acdbb;
+}
+
+.kiln-core-warning {
+  grid-column: 1 / -1;
+  margin: 7px 0 0;
+  color: #f3c27f;
+  font: 700 7px "DM Mono", monospace;
+  letter-spacing: 0.025em;
+  animation: core-warning-pulse 850ms ease-in-out infinite alternate;
+}
+
+.kiln-core[data-state="overheating"] .kiln-core-warning {
+  color: #ffaaa4;
+}
+
 .kiln-zone[data-state="overheating"] .kiln-meter-fill {
   background: linear-gradient(90deg, #ffae58, #ff5757);
   box-shadow: 0 0 9px rgba(255, 87, 87, 0.82);
@@ -1728,6 +1906,25 @@ body {
   font: 700 7px "DM Mono", monospace;
   letter-spacing: 0.04em;
   animation: circuit-warning 180ms ease-in-out infinite alternate;
+}
+
+@keyframes core-stable-pulse {
+  0%, 100% { transform: scale(0.88); opacity: 0.78; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+
+@keyframes core-unstable-flicker {
+  0%, 100% { transform: scale(0.82); opacity: 0.55; }
+  50% { transform: scale(1.18); opacity: 1; }
+}
+
+@keyframes core-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes core-warning-pulse {
+  from { opacity: 0.58; }
+  to { opacity: 1; }
 }
 
 .level-kicker {
@@ -2291,6 +2488,12 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .menu-backdrop::after {
     animation: none;
+  }
+
+  .kiln-core-icon::before,
+  .kiln-core-orb,
+  .kiln-core-warning {
+    animation: none !important;
   }
 
   *,
