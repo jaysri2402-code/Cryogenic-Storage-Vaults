@@ -96,6 +96,21 @@ window.CRYOGENIC_LEVELS = [
       unstableStart: 14,
       reformingStart: 17,
     },
+    security: {
+      enemies: [
+        {
+          id: "patrol-04",
+          type: "patrol-robot",
+          patrol: [0.28, 0.4],
+          speed: 0.12,
+          visionRange: 0.56,
+          visionArc: 0.72,
+        },
+      ],
+      sensors: [
+        { id: "scan-04", x: 0.56, y: 0.56, facing: -1, range: 0.78, arc: 0.55, phase: 0.4 },
+      ],
+    },
     puzzle: {
       title: "Kiln Feed Array",
       instructions: "Five receivers include a repeat-color feed. Rebound each matching filament; track kiln temperatures and core condition. Multiple bumpers are active, and the 3-minute timer starts when you select a filament.",
@@ -143,6 +158,32 @@ window.CRYOGENIC_LEVELS = [
       unstableStart: 12,
       reformingStart: 15,
     },
+    security: {
+      enemies: [
+        {
+          id: "patrol-05",
+          type: "patrol-robot",
+          patrol: [0.24, 0.36],
+          speed: 0.13,
+          visionRange: 0.62,
+          visionArc: 0.76,
+        },
+        {
+          id: "drone-05",
+          type: "security-drone",
+          patrol: [0.55, 0.68],
+          speed: 0.17,
+          altitude: 0.44,
+          visionRange: 0.58,
+          visionArc: 0.9,
+          phase: 1.1,
+        },
+      ],
+      sensors: [
+        { id: "scan-05a", x: 0.48, y: 0.54, facing: -1, range: 0.82, arc: 0.58, phase: 0.8 },
+        { id: "scan-05b", x: 0.82, y: 0.62, facing: 1, range: 0.62, arc: 0.52, phase: 2.2 },
+      ],
+    },
     puzzle: {
       title: "Core Stabilization Array",
       instructions: "Follow the color sequence RED → GREEN → BLUE → YELLOW → GREEN → YELLOW. Reuse matching feeds, avoid fracture warnings, stabilize all six kilns and cores, then open the vault. The 2:30 timer starts on your first filament selection.",
@@ -162,8 +203,6 @@ window.CRYOGENIC_LEVELS = [
         "receiver-02",
         "receiver-05",
         "receiver-06",
-        "receiver-07",
-        "receiver-08",
       ],
       bumpers: [
         { id: "PRIMARY", x: 0.47, y: 0.5, halfLength: 0.09, adjustable: true },
@@ -200,6 +239,41 @@ window.CRYOGENIC_LEVELS = [
       warningStart: 6,
       unstableStart: 10,
       reformingStart: 13.5,
+    },
+    security: {
+      enemies: [
+        {
+          id: "patrol-06",
+          type: "patrol-robot",
+          patrol: [0.2, 0.32],
+          speed: 0.15,
+          visionRange: 0.66,
+          visionArc: 0.8,
+        },
+        {
+          id: "drone-06",
+          type: "security-drone",
+          patrol: [0.44, 0.57],
+          speed: 0.18,
+          altitude: 0.4,
+          visionRange: 0.62,
+          visionArc: 0.95,
+          phase: 0.9,
+        },
+        {
+          id: "guard-06",
+          type: "frozen-guard",
+          patrol: [0.73, 0.86],
+          speed: 0.085,
+          visionRange: 0.58,
+          visionArc: 0.68,
+          phase: 2.1,
+        },
+      ],
+      sensors: [
+        { id: "scan-06a", x: 0.4, y: 0.53, facing: 1, range: 0.76, arc: 0.6, phase: 0.3 },
+        { id: "scan-06b", x: 0.7, y: 0.62, facing: -1, range: 0.7, arc: 0.58, phase: 1.8 },
+      ],
     },
     environment: {
       theme: "reactor",
@@ -263,6 +337,32 @@ window.CRYOGENIC_LEVELS = [
       warningStart: 5.5,
       unstableStart: 9.5,
       reformingStart: 13,
+    },
+    security: {
+      enemies: [
+        {
+          id: "patrol-07",
+          type: "patrol-robot",
+          patrol: [0.24, 0.35],
+          speed: 0.16,
+          visionRange: 0.66,
+          visionArc: 0.8,
+        },
+        {
+          id: "drone-07",
+          type: "security-drone",
+          patrol: [0.61, 0.74],
+          speed: 0.2,
+          altitude: 0.38,
+          visionRange: 0.64,
+          visionArc: 0.95,
+          phase: 1.5,
+        },
+      ],
+      sensors: [
+        { id: "scan-07a", x: 0.44, y: 0.55, facing: -1, range: 0.8, arc: 0.62, phase: 0.5 },
+        { id: "scan-07b", x: 0.84, y: 0.64, facing: 1, range: 0.68, arc: 0.56, phase: 2.4 },
+      ],
     },
     environment: {
       theme: "laboratory",
@@ -332,6 +432,41 @@ window.CRYOGENIC_LEVELS = [
       unstableStart: 9.5,
       reformingStart: 13,
     },
+    security: {
+      enemies: [
+        {
+          id: "patrol-08",
+          type: "patrol-robot",
+          patrol: [0.2, 0.31],
+          speed: 0.17,
+          visionRange: 0.68,
+          visionArc: 0.82,
+        },
+        {
+          id: "drone-08",
+          type: "security-drone",
+          patrol: [0.47, 0.6],
+          speed: 0.21,
+          altitude: 0.4,
+          visionRange: 0.66,
+          visionArc: 1,
+          phase: 1.2,
+        },
+        {
+          id: "guard-08",
+          type: "frozen-guard",
+          patrol: [0.76, 0.87],
+          speed: 0.09,
+          visionRange: 0.6,
+          visionArc: 0.72,
+          phase: 2.8,
+        },
+      ],
+      sensors: [
+        { id: "scan-08a", x: 0.37, y: 0.54, facing: 1, range: 0.78, arc: 0.62, phase: 0.7 },
+        { id: "scan-08b", x: 0.68, y: 0.63, facing: -1, range: 0.72, arc: 0.6, phase: 2 },
+      ],
+    },
     environment: {
       theme: "thermal",
       label: "HEAT EXCHANGE ARRAY",
@@ -399,6 +534,42 @@ window.CRYOGENIC_LEVELS = [
       warningStart: 5,
       unstableStart: 9,
       reformingStart: 12,
+    },
+    security: {
+      enemies: [
+        {
+          id: "patrol-09",
+          type: "patrol-robot",
+          patrol: [0.18, 0.29],
+          speed: 0.18,
+          visionRange: 0.72,
+          visionArc: 0.85,
+        },
+        {
+          id: "drone-09",
+          type: "security-drone",
+          patrol: [0.42, 0.55],
+          speed: 0.22,
+          altitude: 0.37,
+          visionRange: 0.7,
+          visionArc: 1,
+          phase: 1.4,
+        },
+        {
+          id: "guard-09",
+          type: "frozen-guard",
+          patrol: [0.72, 0.85],
+          speed: 0.095,
+          visionRange: 0.62,
+          visionArc: 0.74,
+          phase: 2.6,
+        },
+      ],
+      sensors: [
+        { id: "scan-09a", x: 0.32, y: 0.54, facing: 1, range: 0.82, arc: 0.64, phase: 0.3 },
+        { id: "scan-09b", x: 0.62, y: 0.61, facing: -1, range: 0.76, arc: 0.62, phase: 1.8 },
+        { id: "scan-09c", x: 0.9, y: 0.55, facing: -1, range: 0.62, arc: 0.55, phase: 2.7 },
+      ],
     },
     environment: {
       theme: "ice-passage",
@@ -468,6 +639,42 @@ window.CRYOGENIC_LEVELS = [
       warningStart: 4.5,
       unstableStart: 8,
       reformingStart: 11,
+    },
+    security: {
+      enemies: [
+        {
+          id: "patrol-10",
+          type: "patrol-robot",
+          patrol: [0.17, 0.28],
+          speed: 0.2,
+          visionRange: 0.74,
+          visionArc: 0.88,
+        },
+        {
+          id: "drone-10",
+          type: "security-drone",
+          patrol: [0.4, 0.53],
+          speed: 0.24,
+          altitude: 0.36,
+          visionRange: 0.72,
+          visionArc: 1.05,
+          phase: 0.8,
+        },
+        {
+          id: "guard-10",
+          type: "frozen-guard",
+          patrol: [0.7, 0.83],
+          speed: 0.1,
+          visionRange: 0.66,
+          visionArc: 0.78,
+          phase: 2,
+        },
+      ],
+      sensors: [
+        { id: "scan-10a", x: 0.3, y: 0.53, facing: 1, range: 0.85, arc: 0.66, phase: 0.2 },
+        { id: "scan-10b", x: 0.57, y: 0.62, facing: -1, range: 0.8, arc: 0.64, phase: 1.6 },
+        { id: "scan-10c", x: 0.87, y: 0.54, facing: -1, range: 0.68, arc: 0.58, phase: 2.9 },
+      ],
     },
     environment: {
       theme: "ultimate-core",

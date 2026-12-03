@@ -1549,7 +1549,8 @@ body {
 .filament-puzzle[hidden],
 .kiln-bank[hidden],
 .bumper-control[hidden],
-.frost-hazard-status[hidden] {
+.frost-hazard-status[hidden],
+.security-status[hidden] {
   display: none;
 }
 
@@ -2354,6 +2355,31 @@ body {
   border-color: #ff6667;
   color: #ffb0a7;
   background: rgba(54, 22, 27, 0.82);
+}
+
+.security-status {
+  max-width: 530px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid #ffbd69;
+  background: rgba(31, 25, 20, 0.78);
+  color: #ffd59b;
+  font: 700 8px/1.55 "DM Mono", monospace;
+  letter-spacing: 0.045em;
+}
+
+.security-status[data-state="detected"],
+.security-status[data-state="collision"] {
+  border-color: #ff6667;
+  background: rgba(54, 22, 27, 0.86);
+  color: #ffb0a7;
+  animation: circuit-warning 500ms ease-in-out infinite alternate;
+}
+
+.security-status[data-state="clear"] {
+  border-color: #65dff0;
+  background: rgba(5, 22, 32, 0.7);
+  color: #a8eaf2;
 }
 
 .interaction-prompt,

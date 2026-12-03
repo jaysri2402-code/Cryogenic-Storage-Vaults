@@ -24,6 +24,7 @@ const levelTitle = document.querySelector("#level-title");
 const levelObjective = document.querySelector("#level-objective");
 const levelFooterSector = document.querySelector("#level-footer-sector");
 const frostHazardStatus = document.querySelector("#frost-hazard-status");
+const securityStatus = document.querySelector("#security-status");
 const hudCoreCard = document.querySelector(".hud-core");
 const hudCoreStability = document.querySelector("#hud-core-stability");
 const hudCoreMeter = document.querySelector("#hud-core-meter");
@@ -69,8 +70,10 @@ let storageDoorOpen = false;
 let activePuzzle = null;
 let activeLevelConfig = null;
 let activeScoreRun = null;
+let securityFeedbackTimer = 0;
 let progressStorageAvailable = true;
 const levelConfigurations = window.CRYOGENIC_LEVELS;
+const securitySystem = new window.CryogenicSecuritySystem();
 const interactionHighlightTimers = new Map();
 const camera = { x: 0 };
 const pressedKeys = new Set();
@@ -1900,6 +1903,7 @@ function drawVaultScene(ctx, width, height, timestamp = 0) {
     ctx.translate(-camera.x, 0);
     drawWalkways(ctx, width, height, worldWidth, timestamp);
     drawWorldInteractables(ctx, width, height, worldWidth, timestamp);
+    securitySystem.draw(ctx, width, height, worldWidth, timestamp);
     drawPlayer(ctx, timestamp);
     ctx.restore();
     return;
@@ -2818,6 +2822,57 @@ function drawFloorReflection(ctx, width, floorY, height, timestamp, offset = 0) 
 
 function getLevelWorldWidth(viewportWidth) {
   return viewportWidth * (activeLevelConfig ? activeLevelConfig.worldWidth : 4);
+}
+
+function setSecurityStatus(state, message) {
+  if (securityStatus.dataset.state !== state) securityStatus.dataset.state = state;
+  if (securityStatus.textContent !== message) securityStatus.textContent = message;
+}
+
+function updateSecuritySystem(delta, viewportWidth, viewportHeight, worldWidth) {
+  const events = securitySystem.update(
+    delta,
+    player,
+    viewportWidth,
+    viewportHeight,
+    worldWidth
+  );
+  if (!activeLevelConfig || !activeLevelConfig.security) return;
+
+  if (events.collision) {
+    player.x = Math.max(
+      0,
+      Math.min(worldWidth - player.width, player.x + events.collision.direction * 18)
+    );
+    player.velocityX = events.collision.direction * 190;
+    player.velocityY = -190;
+    player.grounded = false;
+    securityFeedbackTimer = 2;
+    setSecurityStatus("collision", "IMPACT // SECURITY UNIT PUSHBACK. YOUR PUZZLE PROGRESS IS SAFE.");
+    gameAudio.playWarning();
+    return;
+  }
+
+  if (events.detectedNow) {
+    securityFeedbackTimer = 1.8;
+    setSecurityStatus("detected", "DETECTED // STAY CLEAR OF RED ALERT CONES AND MOVING UNITS.");
+    gameAudio.playWarning();
+    return;
+  }
+
+  if (securityFeedbackTimer > 0) {
+    securityFeedbackTimer = Math.max(0, securityFeedbackTimer - delta);
+    if (securityFeedbackTimer > 0) return;
+  }
+
+  if (events.detected) {
+    setSecurityStatus("detected", "DETECTED // STAY CLEAR OF RED ALERT CONES AND MOVING UNITS.");
+  } else if (events.clearedNow) {
+    securityFeedbackTimer = 1.5;
+    setSecurityStatus("clear", "SCAN CLEAR // USE COVER AND TIME YOUR MOVEMENT.");
+  } else {
+    setSecurityStatus("safe", "SECURITY GRID ACTIVE // AVOID MOVING UNITS AND AMBER SENSOR CONES.");
+  }
 }
 
 function getFrostHazardState(walkwayIndex) {
@@ -3811,7 +3866,10 @@ function animate(timestamp) {
   const delta = lastFrameTime ? Math.min((timestamp - lastFrameTime) / 1000, 0.04) : 0;
   lastFrameTime = timestamp;
 
-  if (levelActive && !gamePaused) updatePlayer(delta, bounds.width, bounds.height);
+  if (levelActive && !gamePaused) {
+    updatePlayer(delta, bounds.width, bounds.height);
+    updateSecuritySystem(delta, bounds.width, bounds.height, getLevelWorldWidth(bounds.width));
+  }
   if (levelActive && !gamePaused) updatePuzzleTimer(delta);
   if (levelActive && !gamePaused) {
     updateEnergyProjectiles(delta);
@@ -4953,6 +5011,8 @@ function startLevel(level, isContinue = false, resumeSnapshot = null) {
   progressAutosaveElapsed = 0;
   storageDoorOpen = false;
   activeLevelConfig = config;
+  securitySystem.reset(config.security || null);
+  securityFeedbackTimer = 0;
   activeScoreRun = createScoreRun(config);
   renderScoreHud();
   reboundGame.angle = 0;
@@ -4964,11 +5024,18 @@ function startLevel(level, isContinue = false, resumeSnapshot = null) {
   filamentPuzzlePanel.hidden = !config.features.puzzle;
   kilnBank.hidden = !config.features.kilns;
   frostHazardStatus.hidden = !config.features.frostHazards;
+  securityStatus.hidden = !config.security;
+  securityStatus.dataset.state = "safe";
+  securityStatus.textContent = config.security
+    ? "SECURITY GRID ACTIVE // AVOID MOVING UNITS AND AMBER SENSOR CONES."
+    : "";
   levelSector.lastChild.textContent = `LEVEL ${String(config.id).padStart(2, "0")} // ${config.location}`;
   levelFooterSector.textContent = `SECTOR ${String(config.id).padStart(2, "0")}`;
   levelKicker.textContent = config.kicker;
   levelTitle.textContent = config.title;
-  levelObjective.textContent = config.objective;
+  levelObjective.textContent = config.security
+    ? `${config.objective} Watch moving security units and sweep cones; contact causes a brief knockback without resetting puzzle progress.`
+    : config.objective;
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = "SELECT A FILAMENT AND RECEIVER TO BEGIN AIMING.";
   activePuzzle = config.puzzle
