@@ -173,6 +173,7 @@ class EnergyProjectileSystem {
   constructor() {
     this.projectiles = [];
     this.sparks = [];
+    this.impacts = [];
   }
 
   get hasActiveProjectiles() {
@@ -192,23 +193,28 @@ class EnergyProjectileSystem {
   reset() {
     this.projectiles = [];
     this.sparks = [];
+    this.impacts = [];
   }
 
   addImpactSparks(point, color) {
     const definition = filamentColors[color];
-    for (let index = 0; index < 12; index += 1) {
-      const angle = index * Math.PI / 6;
-      const speed = 26 + index % 3 * 12;
+    for (let index = 0; index < 14; index += 1) {
+      const angle = index * Math.PI / 7;
+      const speed = 34 + index % 4 * 13;
       this.sparks.push({
         x: point.x,
         y: point.y,
         velocityX: Math.cos(angle) * speed,
         velocityY: Math.sin(angle) * speed,
         life: 1,
+        size: 1.1 + (index % 3) * 0.45,
         color: definition.hex,
         glow: definition.glow,
       });
     }
+    this.impacts.push({ x: point.x, y: point.y, life: 1, color: definition.hex, glow: definition.glow });
+    if (this.sparks.length > 168) this.sparks.splice(0, this.sparks.length - 168);
+    if (this.impacts.length > 18) this.impacts.splice(0, this.impacts.length - 18);
   }
 
   update(delta, layout, onReceiverHit, onMiss) {
@@ -222,11 +228,13 @@ class EnergyProjectileSystem {
       (projectile) => projectile.active || projectile.trail.length > 0
     );
     for (const spark of this.sparks) {
-      spark.life -= delta * 2.2;
+      spark.life -= delta * 1.8;
       spark.x += spark.velocityX * delta;
       spark.y += spark.velocityY * delta;
     }
     this.sparks = this.sparks.filter((spark) => spark.life > 0);
+    for (const impact of this.impacts) impact.life -= delta * 2.4;
+    this.impacts = this.impacts.filter((impact) => impact.life > 0);
 
     if (delta <= 0) return;
     for (const projectile of this.projectiles) {
@@ -306,6 +314,21 @@ class EnergyProjectileSystem {
   }
 
   draw(ctx) {
+    for (const impact of this.impacts) {
+      const progress = 1 - impact.life;
+      ctx.globalAlpha = impact.life * 0.76;
+      ctx.beginPath();
+      ctx.arc(impact.x, impact.y, 5 + progress * 28, 0, Math.PI * 2);
+      ctx.strokeStyle = impact.color;
+      ctx.lineWidth = Math.max(0.8, impact.life * 2.4);
+      ctx.shadowColor = impact.glow;
+      ctx.shadowBlur = 12 * impact.life;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(impact.x, impact.y, 2 + impact.life * 3, 0, Math.PI * 2);
+      ctx.fillStyle = "#efffff";
+      ctx.fill();
+    }
     for (const projectile of this.projectiles) {
       for (const particle of projectile.trail) {
         ctx.globalAlpha = particle.life * 0.7;
@@ -322,8 +345,10 @@ class EnergyProjectileSystem {
       ctx.globalAlpha = spark.life;
       ctx.fillStyle = spark.color;
       ctx.shadowColor = spark.glow;
-      ctx.shadowBlur = 7;
-      ctx.fillRect(spark.x, spark.y, 2, 2);
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.arc(spark.x, spark.y, spark.size * spark.life, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
     ctx.shadowBlur = 0;
@@ -1854,12 +1879,13 @@ function drawVaultScene(ctx, width, height, timestamp = 0) {
 
   drawWallPanels(ctx, width, horizon, unit);
   drawEnergyPipes(ctx, width, horizon, unit);
-  drawFrost(ctx, width, horizon, unit);
-  drawCryoChamber(ctx, width * 0.19, horizon, unit, "POD 01");
-  drawCryoChamber(ctx, width * 0.81, horizon, unit, "POD 02");
-  drawVaultDoor(ctx, centerX, horizon, unit);
-  drawFloor(ctx, width, height, horizon);
-  drawMachinery(ctx, width, height, horizon, unit);
+  drawFrost(ctx, width, horizon, unit, timestamp);
+  drawCryoChamber(ctx, width * 0.19, horizon, unit, "POD 01", timestamp);
+  drawCryoChamber(ctx, width * 0.81, horizon, unit, "POD 02", timestamp);
+  drawVaultDoor(ctx, centerX, horizon, unit, timestamp);
+  drawFloor(ctx, width, height, horizon, timestamp);
+  drawMachinery(ctx, width, height, horizon, unit, timestamp);
+  drawEnvironmentalLighting(ctx, width, height, timestamp);
   drawIceParticles(ctx, width, height, timestamp);
 }
 
@@ -1874,12 +1900,13 @@ function drawSideScrollingLevel(ctx, width, height, timestamp) {
   ctx.fillRect(0, 0, width, height);
 
   drawSideWallPanels(ctx, width, height, camera.x * 0.06);
-  drawSideMachinery(ctx, width, height, camera.x * 0.12);
-  drawSideCryoChambers(ctx, width, height, camera.x * 0.2);
+  drawSideMachinery(ctx, width, height, camera.x * 0.12, timestamp);
+  drawSideCryoChambers(ctx, width, height, camera.x * 0.2, timestamp);
   drawSidePipes(ctx, width, height, camera.x * 0.27);
   drawSideStorageContainers(ctx, width, floorY, camera.x * 0.34);
-  drawFrost(ctx, width, floorY, unit);
-  drawSideMetalFloor(ctx, width, height, floorY, camera.x);
+  drawFrost(ctx, width, floorY, unit, timestamp);
+  drawSideMetalFloor(ctx, width, height, floorY, camera.x, timestamp);
+  drawEnvironmentalLighting(ctx, width, height, timestamp);
   drawIceParticles(ctx, width, height, timestamp);
 }
 
@@ -1936,7 +1963,7 @@ function drawSideWallPanels(ctx, width, height, parallaxOffset) {
   ctx.fillRect(0, 0, width, height * 0.7);
 }
 
-function drawSideMachinery(ctx, width, height, parallaxOffset) {
+function drawSideMachinery(ctx, width, height, parallaxOffset, timestamp) {
   const spacing = Math.max(220, width * 0.34);
   const machineWidth = Math.max(92, width * 0.15);
   const offset = parallaxOffset % spacing;
@@ -1964,12 +1991,18 @@ function drawSideMachinery(ctx, width, height, parallaxOffset) {
       ctx.fillRect(machineX + 12 + ventIndex * 12, machineY + machineHeight * 0.74, 7, 2);
     }
 
-    ctx.fillStyle = machineIndex % 2 === 0 ? "#5fe5f2" : "#e5ad68";
+    const indicatorPulse = 0.52 + Math.sin(timestamp * 0.0016 + machineIndex) * 0.2;
+    ctx.fillStyle = machineIndex % 2 === 0
+      ? `rgba(95, 229, 242, ${indicatorPulse})`
+      : `rgba(229, 173, 104, ${indicatorPulse})`;
+    ctx.shadowColor = machineIndex % 2 === 0 ? "#5fe5f2" : "#e5ad68";
+    ctx.shadowBlur = 5 + indicatorPulse * 5;
     ctx.fillRect(machineX + machineWidth - 14, machineY + machineHeight - 14, 4, 4);
+    ctx.shadowBlur = 0;
   }
 }
 
-function drawSideCryoChambers(ctx, width, height, parallaxOffset) {
+function drawSideCryoChambers(ctx, width, height, parallaxOffset, timestamp) {
   const spacing = Math.max(150, width * 0.37);
   const chamberWidth = Math.max(56, Math.min(112, width * 0.12));
   const chamberHeight = height * 0.42;
@@ -1977,11 +2010,19 @@ function drawSideCryoChambers(ctx, width, height, parallaxOffset) {
 
   for (let chamberIndex = -1; chamberIndex < Math.ceil(width / spacing) + 1; chamberIndex += 1) {
     const chamberX = chamberIndex * spacing + width * 0.14 - offset;
-    drawSideCryoChamber(ctx, chamberX, height * 0.14, chamberWidth, chamberHeight, chamberIndex);
+    drawSideCryoChamber(
+      ctx,
+      chamberX,
+      height * 0.14,
+      chamberWidth,
+      chamberHeight,
+      chamberIndex,
+      timestamp
+    );
   }
 }
 
-function drawSideCryoChamber(ctx, x, y, width, height, chamberIndex) {
+function drawSideCryoChamber(ctx, x, y, width, height, chamberIndex, timestamp) {
   const centerX = x + width / 2;
   const radius = width * 0.22;
   const glow = ctx.createRadialGradient(centerX, y + height * 0.48, 0, centerX, y + height * 0.48, width * 1.15);
@@ -2015,13 +2056,40 @@ function drawSideCryoChamber(ctx, x, y, width, height, chamberIndex) {
   drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
   ctx.fill();
 
-  const core = ctx.createRadialGradient(centerX, glassY + glassHeight * 0.52, 1, centerX, glassY + glassHeight * 0.52, glassWidth * 0.58);
+  const coreCenterY = glassY + glassHeight * 0.52;
+  const corePulse = 0.91 + Math.sin(timestamp * 0.002 + chamberIndex) * 0.09;
+  const core = ctx.createRadialGradient(
+    centerX,
+    coreCenterY,
+    1,
+    centerX,
+    coreCenterY,
+    glassWidth * 0.58 * corePulse
+  );
   core.addColorStop(0, "rgba(171, 251, 255, 0.96)");
   core.addColorStop(0.3, "rgba(51, 200, 232, 0.58)");
   core.addColorStop(1, "rgba(25, 115, 150, 0)");
   ctx.fillStyle = core;
   drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
   ctx.fill();
+  if (chamberIndex % 2 === 0) {
+    drawGlassReflection(ctx, glassX, glassY, glassWidth, glassHeight, timestamp, 0.25);
+  }
+
+  const orbitAngle = timestamp * 0.0011 + chamberIndex * 1.7;
+  ctx.beginPath();
+  ctx.arc(
+    centerX + Math.cos(orbitAngle) * glassWidth * 0.16,
+    coreCenterY + Math.sin(orbitAngle) * glassHeight * 0.13,
+    1.5,
+    0,
+    Math.PI * 2
+  );
+  ctx.fillStyle = "#dcfcff";
+  ctx.shadowColor = "#62e8f5";
+  ctx.shadowBlur = 8;
+  ctx.fill();
+  ctx.shadowBlur = 0;
 
   ctx.strokeStyle = "rgba(210, 243, 246, 0.56)";
   ctx.lineWidth = 1;
@@ -2107,7 +2175,7 @@ function drawSideStorageContainers(ctx, width, floorY, parallaxOffset) {
   }
 }
 
-function drawSideMetalFloor(ctx, width, height, floorY, cameraX) {
+function drawSideMetalFloor(ctx, width, height, floorY, cameraX, timestamp) {
   const floor = ctx.createLinearGradient(0, floorY, 0, height);
   floor.addColorStop(0, "#1b3945");
   floor.addColorStop(0.12, "#112832");
@@ -2136,6 +2204,8 @@ function drawSideMetalFloor(ctx, width, height, floorY, cameraX) {
     ctx.fillStyle = "rgba(185, 218, 223, 0.48)";
     ctx.fillRect(plateX - 2, floorY + 12, 3, 3);
   }
+
+  drawFloorReflection(ctx, width, floorY, height, timestamp, -cameraX * 0.16);
 }
 
 function drawWallPanels(ctx, width, horizon, unit) {
@@ -2195,17 +2265,38 @@ function drawEnergyPipes(ctx, width, horizon, unit) {
   ctx.restore();
 }
 
-function drawFrost(ctx, width, horizon, unit) {
+function drawFrost(ctx, width, horizon, unit, timestamp) {
+  const shimmer = 0.84 + Math.sin(timestamp * 0.0014) * 0.12;
   ctx.save();
-  ctx.strokeStyle = "rgba(190, 235, 244, 0.62)";
+  ctx.globalAlpha = shimmer;
+  ctx.strokeStyle = "rgba(190, 235, 244, 0.72)";
   ctx.lineWidth = 1;
   ctx.shadowColor = "rgba(94, 213, 239, 0.55)";
-  ctx.shadowBlur = 7;
+  ctx.shadowBlur = 7 + shimmer * 3;
   ctx.beginPath();
   drawFrostBranch(ctx, width * 0.02, horizon * 0.08, unit * 0.16, Math.PI * 0.24, 3);
   drawFrostBranch(ctx, width * 0.98, horizon * 0.08, unit * 0.16, Math.PI * 0.76, 3);
   drawFrostBranch(ctx, width * 0.02, horizon * 0.72, unit * 0.1, -Math.PI * 0.2, 2);
   ctx.stroke();
+  ctx.restore();
+
+  const glintTravel = (timestamp * 0.018) % Math.max(1, horizon * 0.72);
+  ctx.save();
+  ctx.fillStyle = "#e7fcff";
+  ctx.shadowColor = "#8aefff";
+  ctx.shadowBlur = 8;
+  for (const side of [0, 1]) {
+    const glintY = horizon * 0.08 + glintTravel;
+    const glintX = side === 0 ? width * 0.02 : width * 0.98;
+    ctx.globalAlpha = 0.38 + Math.sin(timestamp * 0.003 + side) * 0.18;
+    ctx.beginPath();
+    ctx.moveTo(glintX - 2, glintY);
+    ctx.lineTo(glintX, glintY - 4);
+    ctx.lineTo(glintX + 2, glintY);
+    ctx.lineTo(glintX, glintY + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -2224,7 +2315,7 @@ function drawFrostBranch(ctx, x, y, length, angle, depth) {
   }
 }
 
-function drawCryoChamber(ctx, centerX, horizon, unit, label) {
+function drawCryoChamber(ctx, centerX, horizon, unit, label, timestamp) {
   const width = unit * 0.17;
   const height = unit * 0.49;
   const x = centerX - width / 2;
@@ -2260,13 +2351,38 @@ function drawCryoChamber(ctx, centerX, horizon, unit, label) {
   drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
   ctx.fill();
 
-  const core = ctx.createRadialGradient(centerX, glassY + glassHeight * 0.5, 1, centerX, glassY + glassHeight * 0.5, glassWidth * 0.6);
+  const coreCenterY = glassY + glassHeight * 0.5;
+  const corePulse = 0.9 + Math.sin(timestamp * 0.0018 + centerX) * 0.1;
+  const core = ctx.createRadialGradient(
+    centerX,
+    coreCenterY,
+    1,
+    centerX,
+    coreCenterY,
+    glassWidth * 0.6 * corePulse
+  );
   core.addColorStop(0, "rgba(166, 250, 255, 0.95)");
   core.addColorStop(0.3, "rgba(58, 205, 235, 0.55)");
   core.addColorStop(1, "rgba(25, 115, 150, 0)");
   ctx.fillStyle = core;
   drawRoundRect(ctx, glassX, glassY, glassWidth, glassHeight, radius * 0.7);
   ctx.fill();
+  drawGlassReflection(ctx, glassX, glassY, glassWidth, glassHeight, timestamp, 0.22);
+
+  const orbitAngle = timestamp * 0.0012 + centerX;
+  ctx.beginPath();
+  ctx.arc(
+    centerX + Math.cos(orbitAngle) * glassWidth * 0.16,
+    coreCenterY + Math.sin(orbitAngle) * glassHeight * 0.09,
+    1.6,
+    0,
+    Math.PI * 2
+  );
+  ctx.fillStyle = "#e8fdff";
+  ctx.shadowColor = "#69efff";
+  ctx.shadowBlur = 9;
+  ctx.fill();
+  ctx.shadowBlur = 0;
 
   ctx.fillStyle = "rgba(203, 249, 255, 0.46)";
   ctx.fillRect(centerX - 1, glassY + glassHeight * 0.16, 2, glassHeight * 0.62);
@@ -2300,7 +2416,7 @@ function drawRoundRect(ctx, x, y, width, height, radius) {
   ctx.closePath();
 }
 
-function drawMachinery(ctx, width, height, horizon, unit) {
+function drawMachinery(ctx, width, height, horizon, unit, timestamp) {
   for (const side of [0, 1]) {
     const machineWidth = unit * 0.15;
     const machineHeight = unit * 0.15;
@@ -2320,12 +2436,18 @@ function drawMachinery(ctx, width, height, horizon, unit) {
       ctx.fillStyle = "rgba(192, 220, 224, 0.62)";
       ctx.fillRect(x + machineWidth * (0.15 + vent * 0.18), y + machineHeight * 0.68, machineWidth * 0.1, 2);
     }
-    ctx.fillStyle = side === 0 ? "#72f4ed" : "#e9ad5e";
+    const indicatorPulse = 0.62 + Math.sin(timestamp * 0.0018 + side * Math.PI) * 0.2;
+    ctx.fillStyle = side === 0
+      ? `rgba(114, 244, 237, ${indicatorPulse})`
+      : `rgba(233, 173, 94, ${indicatorPulse})`;
+    ctx.shadowColor = side === 0 ? "#72f4ed" : "#e9ad5e";
+    ctx.shadowBlur = 6 + indicatorPulse * 4;
     ctx.fillRect(x + machineWidth * 0.78, y + machineHeight * 0.79, 3, 3);
+    ctx.shadowBlur = 0;
   }
 }
 
-function drawVaultDoor(ctx, centerX, horizon, unit) {
+function drawVaultDoor(ctx, centerX, horizon, unit, timestamp) {
   const doorWidth = unit * 0.43;
   const doorHeight = horizon * 0.82;
   const doorX = centerX - doorWidth / 2;
@@ -2351,22 +2473,31 @@ function drawVaultDoor(ctx, centerX, horizon, unit) {
   ctx.fillStyle = "rgba(5, 15, 20, 0.72)";
   ctx.fillRect(centerX - doorWidth * 0.31, doorY + doorHeight * 0.18, doorWidth * 0.62, doorHeight * 0.47);
 
+  const glassX = centerX - doorWidth * 0.29;
+  const glassY = doorY + doorHeight * 0.2;
+  const glassWidth = doorWidth * 0.58;
+  const glassHeight = doorHeight * 0.43;
   const glass = ctx.createLinearGradient(0, doorY, 0, doorY + doorHeight * 0.7);
   glass.addColorStop(0, "rgba(117, 211, 199, 0.2)");
   glass.addColorStop(1, "rgba(117, 211, 199, 0.015)");
   ctx.fillStyle = glass;
-  ctx.fillRect(centerX - doorWidth * 0.29, doorY + doorHeight * 0.2, doorWidth * 0.58, doorHeight * 0.43);
+  ctx.fillRect(glassX, glassY, glassWidth, glassHeight);
+  drawGlassReflection(ctx, glassX, glassY, glassWidth, glassHeight, timestamp, 0.12);
 
   ctx.fillStyle = "rgba(164, 232, 220, 0.6)";
   ctx.fillRect(centerX - 2, doorY + doorHeight * 0.22, 4, doorHeight * 0.4);
   ctx.fillStyle = "#e4ad62";
   ctx.fillRect(doorX + doorWidth * 0.76, doorY + doorHeight * 0.73, 4, 4);
 
-  ctx.fillStyle = "rgba(122, 216, 202, 0.52)";
+  const beaconPulse = 0.42 + Math.sin(timestamp * 0.002) * 0.2;
+  ctx.fillStyle = `rgba(122, 216, 202, ${beaconPulse})`;
+  ctx.shadowColor = "#7de8dc";
+  ctx.shadowBlur = 7 + beaconPulse * 5;
   ctx.fillRect(centerX - doorWidth * 0.14, doorY - 13, doorWidth * 0.28, 2);
+  ctx.shadowBlur = 0;
 }
 
-function drawFloor(ctx, width, height, horizon) {
+function drawFloor(ctx, width, height, horizon, timestamp) {
   const floor = ctx.createLinearGradient(0, horizon, 0, height);
   floor.addColorStop(0, "#172a2c");
   floor.addColorStop(1, "#091316");
@@ -2396,17 +2527,131 @@ function drawFloor(ctx, width, height, horizon) {
   coldLight.addColorStop(1, "rgba(116, 218, 204, 0)");
   ctx.fillStyle = coldLight;
   ctx.fillRect(0, horizon, width, height - horizon);
+
+  drawFloorReflection(ctx, width, horizon, height, timestamp);
 }
 
 function drawIceParticles(ctx, width, height, timestamp) {
-  for (let index = 0; index < 38; index += 1) {
-    const x = ((index * 67 + 29) % 997) / 997 * width;
-    const fall = (timestamp * (0.012 + (index % 4) * 0.003)) % height;
-    const y = (((index * 43 + 17) % 991) / 991 * height + fall) % height;
-    const size = index % 5 === 0 ? 1.5 : 1;
-    ctx.fillStyle = `rgba(205, 239, 255, ${0.22 + (index % 4) * 0.12})`;
-    ctx.fillRect(x, y, size, size);
+  ctx.save();
+  const particleCount = Math.min(56, Math.max(28, Math.round(width / 23)));
+  for (let index = 0; index < particleCount; index += 1) {
+    const layer = index % 3;
+    const speed = 0.007 + layer * 0.004;
+    const baseX = ((index * 67 + 29) % 997) / 997 * width;
+    const xDrift = timestamp * (0.0015 + layer * 0.001) + Math.sin(timestamp * 0.001 + index) * 3;
+    const x = ((baseX + xDrift) % width + width) % width;
+    const baseY = ((index * 43 + 17) % 991) / 991 * height;
+    const y = (baseY + timestamp * speed) % height;
+    const size = 0.8 + layer * 0.55 + (index % 5 === 0 ? 0.5 : 0);
+    ctx.globalAlpha = 0.28 + (index % 4) * 0.11;
+    ctx.fillStyle = "#d9f6ff";
+
+    if (layer === 2 && index % 4 === 0) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - size, y + size * 2.4);
+      ctx.lineTo(x + size * 0.35, y + size * 2.6);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillRect(x, y, size, size);
+    }
   }
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = 0.68;
+  ctx.fillStyle = "#98f4ff";
+  ctx.shadowColor = "#48dff5";
+  ctx.shadowBlur = 4;
+  for (let index = 0; index < 6; index += 1) {
+    const phase = timestamp * 0.0007 + index * 1.9;
+    const baseX = ((index * 137 + 53) % 977) / 977 * width;
+    const baseY = ((index * 173 + 71) % 911) / 911 * height * 0.82;
+    const x = (baseX + Math.sin(phase) * 7 + width) % width;
+    const y = baseY + Math.cos(phase * 0.8) * 5;
+    ctx.beginPath();
+    ctx.arc(x, y, index % 3 === 0 ? 1.5 : 1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawEnvironmentalLighting(ctx, width, height, timestamp) {
+  const sweep = 0.5 + Math.sin(timestamp * 0.00025) * 0.5;
+  const beamX = width * (0.12 + sweep * 0.72);
+  const pulse = 0.82 + Math.sin(timestamp * 0.00065) * 0.1;
+  const beam = ctx.createLinearGradient(
+    beamX - width * 0.16,
+    0,
+    beamX + width * 0.18,
+    height * 0.78
+  );
+  beam.addColorStop(0, "rgba(72, 196, 231, 0)");
+  beam.addColorStop(0.42, "rgba(78, 198, 231, 0.025)");
+  beam.addColorStop(0.52, `rgba(138, 231, 249, ${0.075 * pulse})`);
+  beam.addColorStop(0.62, "rgba(78, 198, 231, 0.025)");
+  beam.addColorStop(1, "rgba(72, 196, 231, 0)");
+
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.fillStyle = beam;
+  ctx.fillRect(0, 0, width, height * 0.82);
+  ctx.restore();
+}
+
+function drawGlassReflection(ctx, x, y, width, height, timestamp, intensity) {
+  const travel = (timestamp * 0.035) % (width * 1.8);
+  const reflectionX = x - width * 0.45 + travel;
+
+  ctx.save();
+  drawRoundRect(ctx, x, y, width, height, Math.min(width, height) * 0.12);
+  ctx.clip();
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = intensity * 0.4;
+  ctx.fillStyle = "#9cefff";
+  ctx.beginPath();
+  ctx.moveTo(reflectionX, y);
+  ctx.lineTo(reflectionX + width * 0.14, y);
+  ctx.lineTo(reflectionX + width * 0.48, y + height);
+  ctx.lineTo(reflectionX + width * 0.34, y + height);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = intensity * 0.72;
+  ctx.fillStyle = "#e8fcff";
+  ctx.beginPath();
+  ctx.moveTo(reflectionX + width * 0.055, y);
+  ctx.lineTo(reflectionX + width * 0.085, y);
+  ctx.lineTo(reflectionX + width * 0.42, y + height);
+  ctx.lineTo(reflectionX + width * 0.39, y + height);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFloorReflection(ctx, width, floorY, height, timestamp, offset = 0) {
+  const travel = ((timestamp * 0.022 + offset) % (width * 1.5)) - width * 0.25;
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = 0.08;
+  ctx.fillStyle = "#67dff1";
+  ctx.beginPath();
+  ctx.moveTo(travel, floorY);
+  ctx.lineTo(travel + width * 0.12, floorY);
+  ctx.lineTo(travel + width * 0.4, height);
+  ctx.lineTo(travel + width * 0.28, height);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 0.14;
+  ctx.fillStyle = "#c8faff";
+  ctx.beginPath();
+  ctx.moveTo(travel + width * 0.04, floorY);
+  ctx.lineTo(travel + width * 0.065, floorY);
+  ctx.lineTo(travel + width * 0.34, height);
+  ctx.lineTo(travel + width * 0.315, height);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 function getLevelWorldWidth(viewportWidth) {
