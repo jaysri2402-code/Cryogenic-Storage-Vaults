@@ -1931,9 +1931,10 @@ function drawVaultScene(ctx, width, height, timestamp = 0) {
 function drawSideScrollingLevel(ctx, width, height, timestamp) {
   const floorY = height * 0.7;
   const unit = Math.min(width, height);
+  const environment = activeLevelConfig && activeLevelConfig.environment;
   const background = ctx.createLinearGradient(0, 0, 0, height);
-  background.addColorStop(0, "#0c2533");
-  background.addColorStop(0.58, "#102b38");
+  background.addColorStop(0, environment ? environment.sky : "#0c2533");
+  background.addColorStop(0.58, environment ? environment.mid : "#102b38");
   background.addColorStop(1, "#07131c");
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, width, height);
@@ -1943,10 +1944,132 @@ function drawSideScrollingLevel(ctx, width, height, timestamp) {
   drawSideCryoChambers(ctx, width, height, camera.x * 0.2, timestamp);
   drawSidePipes(ctx, width, height, camera.x * 0.27);
   drawSideStorageContainers(ctx, width, floorY, camera.x * 0.34);
+  drawLevelEnvironment(ctx, width, height, timestamp, environment);
   drawFrost(ctx, width, floorY, unit, timestamp);
   drawSideMetalFloor(ctx, width, height, floorY, camera.x, timestamp);
   drawEnvironmentalLighting(ctx, width, height, timestamp);
   drawIceParticles(ctx, width, height, timestamp);
+}
+
+function drawLevelEnvironment(ctx, width, height, timestamp, environment) {
+  if (!environment) return;
+
+  const bayWidth = Math.max(180, width * 0.42);
+  const offset = (camera.x * 0.14) % bayWidth;
+  const bayHeight = height * 0.48;
+  const top = height * 0.12;
+  const secondary = environment.secondary;
+
+  ctx.save();
+  for (let index = -1; index < Math.ceil(width / bayWidth) + 1; index += 1) {
+    const x = index * bayWidth - offset + width * 0.08;
+    const centerX = x + bayWidth / 2;
+    const centerY = top + bayHeight / 2;
+    const pulse = 0.72 + Math.sin(timestamp * 0.0015 + index) * 0.16;
+    ctx.globalAlpha = 0.58;
+    ctx.strokeStyle = environment.accent;
+    ctx.fillStyle = environment.accent;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = environment.accent;
+    ctx.shadowBlur = 7;
+
+    if (environment.theme === "reactor") {
+      ctx.strokeRect(centerX - bayWidth * 0.16, top, bayWidth * 0.32, bayHeight);
+      ctx.globalAlpha = 0.1;
+      ctx.fillRect(centerX - bayWidth * 0.12, top + 8, bayWidth * 0.24, bayHeight - 16);
+      ctx.globalAlpha = pulse;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, bayWidth * 0.1, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillRect(centerX - 2, top + 12, 4, bayHeight - 24);
+      ctx.strokeStyle = secondary;
+      ctx.beginPath();
+      ctx.moveTo(centerX - bayWidth * 0.22, top + bayHeight * 0.18);
+      ctx.lineTo(centerX - bayWidth * 0.16, top + bayHeight * 0.18);
+      ctx.moveTo(centerX + bayWidth * 0.16, top + bayHeight * 0.82);
+      ctx.lineTo(centerX + bayWidth * 0.22, top + bayHeight * 0.82);
+      ctx.stroke();
+    } else if (environment.theme === "laboratory") {
+      ctx.globalAlpha = 0.28;
+      ctx.strokeRect(x + bayWidth * 0.12, top + 8, bayWidth * 0.76, bayHeight - 16);
+      const filamentColors = ["#60e7b5", "#ffd166", "#ff6f73", "#68a8ff"];
+      filamentColors.forEach((color, colorIndex) => {
+        const beamX = x + bayWidth * (0.25 + colorIndex * 0.16);
+        ctx.globalAlpha = 0.52 + Math.sin(timestamp * 0.002 + colorIndex) * 0.14;
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.beginPath();
+        ctx.moveTo(beamX, top + bayHeight * 0.18);
+        ctx.lineTo(beamX, top + bayHeight * 0.8);
+        ctx.stroke();
+        ctx.fillRect(beamX - 3, top + bayHeight * 0.48, 6, 3);
+      });
+    } else if (environment.theme === "thermal") {
+      ctx.globalAlpha = 0.24;
+      ctx.fillRect(x + bayWidth * 0.18, top + bayHeight * 0.56, bayWidth * 0.64, bayHeight * 0.28);
+      ctx.strokeRect(x + bayWidth * 0.18, top + bayHeight * 0.56, bayWidth * 0.64, bayHeight * 0.28);
+      ctx.globalAlpha = 0.56;
+      ctx.strokeStyle = secondary;
+      for (let vent = 0; vent < 4; vent += 1) {
+        const ventX = x + bayWidth * (0.3 + vent * 0.13);
+        ctx.beginPath();
+        ctx.moveTo(ventX, top + bayHeight * 0.76);
+        ctx.quadraticCurveTo(
+          ventX + Math.sin(timestamp * 0.002 + vent) * 5,
+          top + bayHeight * 0.48,
+          ventX,
+          top + bayHeight * 0.22
+        );
+        ctx.stroke();
+      }
+    } else if (environment.theme === "ice-passage") {
+      ctx.globalAlpha = 0.17;
+      ctx.beginPath();
+      ctx.moveTo(x + bayWidth * 0.08, top);
+      ctx.lineTo(x + bayWidth * 0.25, top + bayHeight * 0.58);
+      ctx.lineTo(x + bayWidth * 0.35, top + bayHeight * 0.3);
+      ctx.lineTo(x + bayWidth * 0.5, top + bayHeight * 0.76);
+      ctx.lineTo(x + bayWidth * 0.68, top + bayHeight * 0.24);
+      ctx.lineTo(x + bayWidth * 0.9, top + bayHeight * 0.68);
+      ctx.lineTo(x + bayWidth * 0.94, top);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.48;
+      ctx.beginPath();
+      ctx.moveTo(centerX, top + bayHeight * 0.18);
+      ctx.lineTo(centerX - 8, top + bayHeight * 0.38);
+      ctx.lineTo(centerX + 5, top + bayHeight * 0.54);
+      ctx.lineTo(centerX - 12, top + bayHeight * 0.82);
+      ctx.stroke();
+    } else if (environment.theme === "ultimate-core") {
+      const coreRadius = bayWidth * 0.13;
+      const coreGlow = ctx.createRadialGradient(centerX, centerY, 1, centerX, centerY, coreRadius * 2.8);
+      coreGlow.addColorStop(0, environment.accent);
+      coreGlow.addColorStop(1, "rgba(80, 190, 225, 0)");
+      ctx.globalAlpha = 0.38;
+      ctx.fillStyle = coreGlow;
+      ctx.fillRect(centerX - coreRadius * 3, centerY - coreRadius * 3, coreRadius * 6, coreRadius * 6);
+      ctx.globalAlpha = pulse;
+      ctx.strokeStyle = secondary;
+      ctx.beginPath();
+      ctx.ellipse(centerX, centerY, coreRadius * 1.8, coreRadius * 0.72, -0.3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = environment.accent;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, coreRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = environment.accent;
+      ctx.fillRect(centerX - 2, centerY - coreRadius * 0.55, 4, coreRadius * 1.1);
+    }
+
+    ctx.globalAlpha = 0.48;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = environment.accent;
+    ctx.font = "700 7px 'DM Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(environment.label, centerX, top + bayHeight + 10);
+  }
+  ctx.restore();
 }
 
 function drawSideWallPanels(ctx, width, height, parallaxOffset) {
@@ -2936,26 +3059,28 @@ function getWorldInteractables(width, height, worldWidth) {
       });
       if (activeLevelConfig.features.kilns) {
         const zone = kilnZones.find((item) => item.receiverId === receiver.id);
-        objects.push({
-          id: `${receiver.id}-kiln-switch`,
-          type: "kiln-switch",
-          label: `${zone.label} COOLING SWITCH`,
-          marker: zone.label,
-          zone,
-          x: baseX + width * 0.2,
-          y: interactionY,
-          color: zone.manualCooling ? "#78e7ae" : "#ffd15c",
-        });
-        objects.push({
-          id: `${receiver.id}-core-monitor`,
-          type: "core-monitor",
-          label: `${zone.label} ENERGY CORE MONITOR`,
-          marker: `CORE ${index + 1}`,
-          zone,
-          x: baseX + width * 0.4,
-          y: interactionY,
-          color: "#7dd9f5",
-        });
+        if (zone) {
+          objects.push({
+            id: `${receiver.id}-kiln-switch`,
+            type: "kiln-switch",
+            label: `${zone.label} COOLING SWITCH`,
+            marker: zone.label,
+            zone,
+            x: baseX + width * 0.2,
+            y: interactionY,
+            color: zone.manualCooling ? "#78e7ae" : "#ffd15c",
+          });
+          objects.push({
+            id: `${receiver.id}-core-monitor`,
+            type: "core-monitor",
+            label: `${zone.label} ENERGY CORE MONITOR`,
+            marker: `CORE ${index + 1}`,
+            zone,
+            x: baseX + width * 0.4,
+            y: interactionY,
+            color: "#7dd9f5",
+          });
+        }
       }
     });
   }
@@ -4485,7 +4610,7 @@ function openLevelSelection() {
   }).join("");
   openDialog(
     "Select a Level",
-    "FACILITY MAP // FIVE OPERATIONS",
+    `FACILITY MAP // ${levelConfigurations.length} OPERATIONS`,
     `<div class="level-list">${options}</div>
     <p class="dialog-note">Complete each operation to unlock the next. Your highest unlocked level is saved on this device.</p>
     <p id="locked-message" class="locked-message" role="status"></p>`
@@ -4612,7 +4737,7 @@ function completeActiveLevel() {
     `LEVEL ${String(completedLevel.id).padStart(2, "0")} // OPERATION COMPLETE`,
     `<p>${completedLevel.objective}</p>
     ${buildScoreSummary(completedLevel, stars, scoreRecord)}
-    <p class="dialog-note">${nextLevel ? `${nextLevel.title} is now unlocked.` : "All five operations are complete. Facility 09 is stable."}</p>
+    <p class="dialog-note">${nextLevel ? `${nextLevel.title} is now unlocked.` : `All ${levelConfigurations.length} operations are complete. Facility 09 is stable.`}</p>
     <div class="level-complete-actions">${actions}
       <button class="menu-action" type="button" data-action="select-level" data-level="${completedLevel.id}">
         <span class="action-index">${String(completedLevel.id).padStart(2, "0")}</span>
