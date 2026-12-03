@@ -6,6 +6,7 @@ window.CRYOGENIC_LEVELS = [
     kicker: "MOVEMENT TRAINING // INITIALIZATION",
     objective: "Move with A/D or the arrow keys, jump with Space, W, or Up, then reach the storage door and press E.",
     worldWidth: 2.2,
+    parTime: 55,
     goal: "reach-door",
     features: {
       puzzle: false,
@@ -23,6 +24,7 @@ window.CRYOGENIC_LEVELS = [
     kicker: "COLOR-MATCH TRAINING // ACTIVE",
     objective: "Match each colored filament to its receiver. The bumper is pre-calibrated so you can focus on color and target selection.",
     worldWidth: 2.7,
+    parTime: 100,
     goal: "connect-filaments",
     features: {
       puzzle: true,
@@ -48,6 +50,7 @@ window.CRYOGENIC_LEVELS = [
     kicker: "ANGLED BUMPER TRAINING // ACTIVE",
     objective: "Route three filaments through the angled bumper. Adjust its angle until the trajectory preview locks on each matching receiver.",
     worldWidth: 3.1,
+    parTime: 140,
     goal: "connect-filaments",
     features: {
       puzzle: true,
@@ -74,6 +77,7 @@ window.CRYOGENIC_LEVELS = [
     kicker: "FIVE-ZONE REGULATION // ACTIVE",
     objective: "Restore five circuits, then monitor and regulate each kiln within its safe range while avoiding the newly active frost fractures.",
     worldWidth: 4.4,
+    parTime: 210,
     timeLimit: 180,
     goal: "regulate-kilns",
     features: {
@@ -119,6 +123,7 @@ window.CRYOGENIC_LEVELS = [
     kicker: "FULL FACILITY STABILIZATION // CRITICAL",
     objective: "Navigate denser frost fractures, route the six-receiver color sequence through multiple bumpers, and stabilize all six kilns and cores before opening the vault.",
     worldWidth: 5.4,
+    parTime: 240,
     timeLimit: 150,
     goal: "open-vault",
     features: {

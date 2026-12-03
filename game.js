@@ -40,6 +40,8 @@ const bumperAngleInput = document.querySelector("#bumper-angle");
 const bumperAngleReadout = document.querySelector("#bumper-angle-readout");
 const launchProjectileButton = document.querySelector("#launch-projectile");
 const reboundStatus = document.querySelector("#rebound-status");
+const totalScoreReadout = document.querySelector("#total-score");
+const levelScoreReadout = document.querySelector("#level-score");
 const settings = loadSettings();
 let motionEnabled = !settings.reduceMotion;
 let levelActive = false;
@@ -52,6 +54,7 @@ let interactionFeedbackTimer = null;
 let storageDoorOpen = false;
 let activePuzzle = null;
 let activeLevelConfig = null;
+let activeScoreRun = null;
 const levelConfigurations = window.CRYOGENIC_LEVELS;
 const interactionHighlightTimers = new Map();
 const camera = { x: 0 };
@@ -86,6 +89,23 @@ const filamentColors = {
   green: { label: "GREEN", hex: "#65e98b", glow: "rgba(101, 233, 139, 0.72)" },
   yellow: { label: "YELLOW", hex: "#ffd15c", glow: "rgba(255, 209, 92, 0.72)" },
 };
+const scoreRules = {
+  filamentConnection: 100,
+  kilnRegulation: 200,
+  coreStabilization: 150,
+  puzzleCompletion: 250,
+  levelCompletion: 250,
+  efficiencyBonus: 300,
+  coreStabilityThreshold: 70,
+};
+const achievementDefinitions = [
+  { id: "operation-clear", label: "OPERATION CLEAR", description: "Complete a facility level." },
+  { id: "circuit-ace", label: "CIRCUIT ACE", description: "Activate every receiver with matching filaments." },
+  { id: "thermal-guardian", label: "THERMAL GUARDIAN", description: "Regulate every active kiln zone." },
+  { id: "core-keeper", label: "CORE KEEPER", description: "Stabilize every active energy core." },
+  { id: "efficient-operator", label: "EFFICIENT OPERATOR", description: "Earn at least 180 efficiency bonus points." },
+];
+const scoreProfile = loadScoreProfile();
 const kilnAmbientTemperature = -184.6;
 const kilnZoneConfig = [
   { id: "kiln-01", label: "KILN 01", receiverId: "receiver-01", color: "green", required: 180 },
@@ -693,6 +713,14 @@ function updateKilnZones(delta) {
     } else {
       zone.coreCondition = Math.min(100, zone.coreCondition + 4 * step);
     }
+
+    if (zone.circuitActive && zone.phase === "regulated"
+      && Math.abs(zone.current - zone.required) <= 6) {
+      awardLevelPoints("regulations", scoreRules.kilnRegulation, `regulation:${zone.id}`);
+      if (coreInRange && zone.coreCondition >= scoreRules.coreStabilityThreshold) {
+        awardLevelPoints("cores", scoreRules.coreStabilization, `core:${zone.id}`);
+      }
+    }
   }
 
   kilnDisplayTimer += step;
@@ -1010,6 +1038,7 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
 
   activePuzzle.connections.set(receiverId, color);
   activePuzzle.warningConnections.delete(receiverId);
+  awardLevelPoints("connections", scoreRules.filamentConnection, `connection:${receiverId}`);
   activateKilnZone(receiverId);
   if (activePuzzle.selectedColor === color) activePuzzle.selectedColor = null;
   activePuzzle.selectedReceiverId = null;
@@ -1020,6 +1049,7 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
   const total = activePuzzle.config.receivers.length;
   reboundStatus.dataset.state = "success";
   if (completed === total) {
+    awardLevelPoints("puzzleCompletion", scoreRules.puzzleCompletion, "puzzle-completion");
     filamentFeedback.dataset.state = "success";
     filamentFeedback.textContent = "MATCH CONFIRMED // PYROMETER ARRAY ONLINE";
     reboundStatus.textContent = `ALL ${total} RECEIVERS ONLINE // REBOUND ARRAY RESTORED.`;
@@ -3030,6 +3060,197 @@ function openDialog(title, kicker, content) {
   gameDialog.showModal();
 }
 
+function loadScoreProfile() {
+  const emptyProfile = { totalScore: 0, levels: {}, badges: [] };
+  try {
+    const saved = JSON.parse(localStorage.getItem("cryogenic-score-profile") || "null");
+    if (!saved || typeof saved !== "object") return emptyProfile;
+
+    const levels = {};
+    if (saved.levels && typeof saved.levels === "object" && !Array.isArray(saved.levels)) {
+      for (const [levelId, record] of Object.entries(saved.levels)) {
+        if (!record || !Number.isFinite(record.bestScore) || record.bestScore < 0) continue;
+        levels[levelId] = {
+          bestScore: Math.round(record.bestScore),
+          bestStars: Math.max(0, Math.min(3, Math.round(record.bestStars || 0))),
+        };
+      }
+    }
+
+    const knownBadges = new Set(achievementDefinitions.map((badge) => badge.id));
+    const badges = Array.isArray(saved.badges)
+      ? [...new Set(saved.badges.filter((badgeId) => knownBadges.has(badgeId)))]
+      : [];
+    const totalScore = Object.values(levels)
+      .reduce((total, record) => total + record.bestScore, 0);
+    return { totalScore, levels, badges };
+  } catch {
+    return emptyProfile;
+  }
+}
+
+function saveScoreProfile() {
+  try {
+    localStorage.setItem("cryogenic-score-profile", JSON.stringify(scoreProfile));
+  } catch {
+    // Scores remain available for the current session when browser storage is unavailable.
+  }
+}
+
+function createScoreRun(config) {
+  return {
+    levelId: config.id,
+    levelScore: 0,
+    breakdown: {
+      connections: 0,
+      regulations: 0,
+      cores: 0,
+      puzzleCompletion: 0,
+      completion: 0,
+      efficiency: 0,
+    },
+    awarded: new Set(),
+    earnedBadges: new Set(),
+  };
+}
+
+function getProjectedTotalScore() {
+  if (!activeScoreRun) return scoreProfile.totalScore;
+  const previousRecord = scoreProfile.levels[String(activeScoreRun.levelId)];
+  const previousBest = previousRecord ? previousRecord.bestScore : 0;
+  return scoreProfile.totalScore + Math.max(0, activeScoreRun.levelScore - previousBest);
+}
+
+function renderScoreHud() {
+  totalScoreReadout.textContent = getProjectedTotalScore().toLocaleString();
+  levelScoreReadout.textContent = activeScoreRun
+    ? activeScoreRun.levelScore.toLocaleString()
+    : "0";
+}
+
+function awardLevelPoints(category, points, awardId) {
+  if (!activeScoreRun || activeScoreRun.awarded.has(awardId)) return;
+  if (!Object.prototype.hasOwnProperty.call(activeScoreRun.breakdown, category)) {
+    throw new Error(`Unknown score category: ${category}`);
+  }
+  activeScoreRun.awarded.add(awardId);
+  activeScoreRun.breakdown[category] += points;
+  activeScoreRun.levelScore += points;
+  renderScoreHud();
+}
+
+function getPossibleLevelScore(config) {
+  const receiverCount = config.puzzle ? config.puzzle.receivers.length : 0;
+  const kilnCount = config.kilnReceiverIds.length;
+  return receiverCount * scoreRules.filamentConnection
+    + kilnCount * (scoreRules.kilnRegulation + scoreRules.coreStabilization)
+    + (receiverCount ? scoreRules.puzzleCompletion : 0)
+    + scoreRules.levelCompletion
+    + scoreRules.efficiencyBonus;
+}
+
+function getStarRating(score, possibleScore) {
+  const scoreRatio = possibleScore > 0 ? score / possibleScore : 0;
+  return scoreRatio >= 0.8 ? 3 : scoreRatio >= 0.5 ? 2 : 1;
+}
+
+function awardAchievement(achievementId) {
+  if (activeScoreRun) activeScoreRun.earnedBadges.add(achievementId);
+}
+
+function evaluateAchievements(config, efficiencyBonus) {
+  const receiverCount = config.puzzle ? config.puzzle.receivers.length : 0;
+  if (receiverCount > 0 && activePuzzle.connections.size === receiverCount) {
+    awardAchievement("circuit-ace");
+  }
+
+  const zones = getActiveKilnZones();
+  if (zones.length > 0 && zones.every((zone) => (
+    zone.circuitActive
+      && zone.phase === "regulated"
+      && Math.abs(zone.current - zone.required) <= 6
+  ))) {
+    awardAchievement("thermal-guardian");
+  }
+  if (zones.length > 0 && zones.every((zone) => {
+    const coreRange = getCoreSafeRange(zone);
+    return zone.circuitActive
+      && zone.phase === "regulated"
+      && zone.coreCondition >= scoreRules.coreStabilityThreshold
+      && zone.current >= coreRange.min
+      && zone.current <= coreRange.max;
+  })) {
+    awardAchievement("core-keeper");
+  }
+  if (efficiencyBonus >= 180) awardAchievement("efficient-operator");
+  awardAchievement("operation-clear");
+}
+
+function saveCompletedScore(config, stars) {
+  const levelId = String(config.id);
+  const previousRecord = scoreProfile.levels[levelId] || { bestScore: 0, bestStars: 0 };
+  scoreProfile.levels[levelId] = {
+    bestScore: Math.max(previousRecord.bestScore, activeScoreRun.levelScore),
+    bestStars: Math.max(previousRecord.bestStars, stars),
+  };
+  scoreProfile.badges = [...new Set([
+    ...scoreProfile.badges,
+    ...activeScoreRun.earnedBadges,
+  ])];
+  scoreProfile.totalScore = Object.values(scoreProfile.levels)
+    .reduce((total, record) => total + record.bestScore, 0);
+  saveScoreProfile();
+  renderScoreHud();
+  return {
+    bestScore: scoreProfile.levels[levelId].bestScore,
+    bestStars: scoreProfile.levels[levelId].bestStars,
+    totalScore: scoreProfile.totalScore,
+  };
+}
+
+function buildScoreSummary(config, stars, record) {
+  const breakdownLabels = [
+    ["connections", "Correct filament connections"],
+    ["regulations", "Kiln regulation"],
+    ["cores", "Energy core stabilization"],
+    ["puzzleCompletion", "Puzzle completion"],
+    ["completion", "Level completion"],
+    ["efficiency", "Efficiency bonus"],
+  ];
+  const breakdown = breakdownLabels.map(([key, label]) => (
+    `<div class="score-breakdown-row"><span>${label}</span><strong>+${activeScoreRun.breakdown[key].toLocaleString()}</strong></div>`
+  )).join("");
+  const badges = achievementDefinitions
+    .filter((badge) => activeScoreRun.earnedBadges.has(badge.id))
+    .map((badge) => (
+      `<li class="achievement-badge"><span aria-hidden="true">&#9670;</span><div><strong>${badge.label}</strong><small>${badge.description}</small></div></li>`
+    )).join("");
+  const starsMarkup = `${"&#9733;".repeat(stars)}${"&#9734;".repeat(3 - stars)}`;
+  const bestStarsMarkup = `${"&#9733;".repeat(record.bestStars)}${"&#9734;".repeat(3 - record.bestStars)}`;
+  const parTime = config.parTime || config.timeLimit || 0;
+  const efficiency = parTime > 0
+    ? Math.max(0, Math.round((1 - levelElapsedTime / parTime) * 100))
+    : 0;
+
+  return `<section class="score-summary" aria-label="Level score summary">
+    <div class="score-summary-totals">
+      <div><span>TOTAL SCORE</span><strong>${record.totalScore.toLocaleString()}</strong></div>
+      <div><span>LEVEL SCORE</span><strong>${activeScoreRun.levelScore.toLocaleString()}</strong></div>
+    </div>
+    <div class="score-rating">
+      <span>STAR RATING</span>
+      <strong role="img" aria-label="${stars} out of 3 stars">${starsMarkup}</strong>
+      <small>${efficiency}% TIME EFFICIENCY</small>
+    </div>
+    <div class="score-breakdown">${breakdown}</div>
+    <section class="score-achievements" aria-label="Achievement badges earned">
+      <h3>ACHIEVEMENT BADGES // ${scoreProfile.badges.length}/${achievementDefinitions.length} UNLOCKED</h3>
+      <ul>${badges}</ul>
+    </section>
+    <p class="score-best-record">PERSONAL BEST // ${record.bestScore.toLocaleString()} POINTS // ${bestStarsMarkup}</p>
+  </section>`;
+}
+
 function openLevelSelection() {
   const maximumUnlockedLevel = getMaximumUnlockedLevel();
   const options = levelConfigurations.map((config) => {
@@ -3073,7 +3294,19 @@ function getMaximumUnlockedLevel() {
 function completeActiveLevel() {
   if (!levelActive || !activeLevelConfig) return;
   const completedLevel = activeLevelConfig;
+  if (completedLevel.features.kilns) refreshKilnZoneReadouts();
   const nextLevelId = completedLevel.id + 1;
+  awardLevelPoints("completion", scoreRules.levelCompletion, "level-completion");
+  const parTime = completedLevel.parTime || completedLevel.timeLimit || 0;
+  const efficiencyBonus = parTime > 0
+    ? Math.max(0, Math.round(scoreRules.efficiencyBonus * (1 - levelElapsedTime / parTime)))
+    : 0;
+  if (efficiencyBonus > 0) {
+    awardLevelPoints("efficiency", efficiencyBonus, "efficiency-bonus");
+  }
+  evaluateAchievements(completedLevel, efficiencyBonus);
+  const stars = getStarRating(activeScoreRun.levelScore, getPossibleLevelScore(completedLevel));
+  const scoreRecord = saveCompletedScore(completedLevel, stars);
   levelActive = false;
   pressedKeys.clear();
   clearInteractionHud();
@@ -3105,6 +3338,7 @@ function completeActiveLevel() {
     nextLevel ? `${completedLevel.title} Complete` : "Vault Stabilized",
     `LEVEL ${String(completedLevel.id).padStart(2, "0")} // OPERATION COMPLETE`,
     `<p>${completedLevel.objective}</p>
+    ${buildScoreSummary(completedLevel, stars, scoreRecord)}
     <p class="dialog-note">${nextLevel ? `${nextLevel.title} is now unlocked.` : "All five operations are complete. Facility 09 is stable."}</p>
     <div class="level-complete-actions">${actions}
       <button class="menu-action" type="button" data-action="select-level" data-level="${completedLevel.id}">
@@ -3201,6 +3435,8 @@ function startLevel(level, isContinue = false) {
   gameDialog.close();
   storageDoorOpen = false;
   activeLevelConfig = config;
+  activeScoreRun = createScoreRun(config);
+  renderScoreHud();
   reboundGame.angle = 0;
   energyProjectileSystem.reset();
   bumperAngleInput.value = "0";
