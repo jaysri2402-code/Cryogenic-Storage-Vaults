@@ -766,7 +766,10 @@ body {
 .back-button:focus-visible,
 .dialog-close:focus-visible,
 .dialog-content button:focus-visible,
-.dialog-content input:focus-visible {
+.dialog-content input:focus-visible,
+.hud-button:focus-visible,
+.audio-mute-button:focus-visible,
+.audio-volume:focus-visible {
   outline: 2px solid var(--menu-cyan);
   outline-offset: 3px;
 }
@@ -1044,7 +1047,14 @@ body {
   box-shadow: 0 0 16px rgba(98, 226, 245, 0.2);
 }
 
-.hud-button [data-pause-icon] {
+.hud-button:disabled,
+.audio-mute-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.hud-button [data-pause-icon],
+.hud-button [data-sound-icon] {
   color: var(--menu-cyan);
   font-size: 16px;
 }
@@ -2660,6 +2670,54 @@ body {
   gap: 4px;
 }
 
+.audio-settings {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid rgba(98, 226, 245, 0.24);
+  background: rgba(5, 28, 39, 0.65);
+}
+
+.audio-setting-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--menu-ink);
+  font: 600 16px "Rajdhani", sans-serif;
+}
+
+.audio-setting-heading output {
+  color: var(--menu-cyan);
+  font: 10px "DM Mono", monospace;
+}
+
+.audio-volume {
+  width: 100%;
+  margin: 14px 0 10px;
+  accent-color: var(--menu-cyan);
+  cursor: pointer;
+}
+
+.audio-mute-button {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(98, 226, 245, 0.42);
+  background: rgba(20, 92, 112, 0.32);
+  color: #dffbff;
+  cursor: pointer;
+  font: 600 10px "DM Mono", monospace;
+  letter-spacing: 0.08em;
+}
+
+.audio-mute-button:hover {
+  border-color: var(--menu-cyan);
+  background: rgba(31, 131, 157, 0.48);
+}
+
+.audio-settings .dialog-note {
+  margin-top: 10px !important;
+}
+
 .setting-row {
   min-height: 58px;
   display: flex;
@@ -2845,7 +2903,13 @@ body {
   }
 
   .hud-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
+  }
+
+  .hud-actions > * {
+    width: 100%;
   }
 
   .level-main {

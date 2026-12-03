@@ -289,6 +289,7 @@ class EnergyProjectileSystem {
           projectile.velocityX = reflected.x * projectile.speed;
           projectile.velocityY = reflected.y * projectile.speed;
           projectile.bounced = true;
+          gameAudio.playBumperHit();
           this.addImpactSparks(nearestBumperHit.point, projectile.color);
           collisions += 1;
           continue;
@@ -344,6 +345,253 @@ class EnergyProjectileSystem {
 }
 
 const energyProjectileSystem = new EnergyProjectileSystem();
+
+class GameAudio {
+  constructor() {
+    this.context = null;
+    this.masterGain = null;
+    this.effectsGain = null;
+    this.musicBus = null;
+    this.musicNodes = [];
+    this.volume = settings.audioVolume;
+    this.muted = settings.audioMuted;
+    this.paused = false;
+    this.musicStarted = false;
+    this.unavailable = false;
+    this.stepElapsed = 0;
+    this.lastWarningAt = -Infinity;
+  }
+
+  get isAvailable() {
+    return !this.unavailable
+      && (!this.context || this.context.state !== "closed")
+      && typeof (window.AudioContext || window.webkitAudioContext) === "function";
+  }
+
+  ensureContext() {
+    if (this.context || this.unavailable) return this.context;
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (typeof AudioContextConstructor !== "function") {
+      this.unavailable = true;
+      updateAudioControls();
+      return null;
+    }
+
+    try {
+      this.context = new AudioContextConstructor();
+      this.masterGain = this.context.createGain();
+      this.effectsGain = this.context.createGain();
+      this.effectsGain.connect(this.masterGain);
+      this.masterGain.connect(this.context.destination);
+      this.updateMasterGain();
+      return this.context;
+    } catch (error) {
+      this.unavailable = true;
+      updateAudioControls();
+      console.warn("Web Audio is unavailable; continuing without sound.", error);
+      return null;
+    }
+  }
+
+  resumeContext() {
+    const context = this.ensureContext();
+    if (!context) return null;
+    if (context.state === "closed") {
+      this.unavailable = true;
+      updateAudioControls();
+      return null;
+    }
+    if (context.state !== "suspended") return context;
+    try {
+      context.resume().catch((error) => {
+        this.unavailable = true;
+        updateAudioControls();
+        console.warn("Web Audio could not start; continuing without sound.", error);
+      });
+    } catch (error) {
+      this.unavailable = true;
+      updateAudioControls();
+      console.warn("Web Audio could not start; continuing without sound.", error);
+      return null;
+    }
+    return context;
+  }
+
+  updateMasterGain() {
+    if (!this.masterGain || !this.context) return;
+    const target = this.muted || this.paused ? 0 : this.volume;
+    const now = this.context.currentTime;
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setTargetAtTime(target, now, 0.04);
+  }
+
+  setVolume(volume) {
+    this.volume = Math.max(0, Math.min(1, volume));
+    this.updateMasterGain();
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    this.updateMasterGain();
+  }
+
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    this.updateMasterGain();
+  }
+
+  startMusic() {
+    const context = this.resumeContext();
+    if (!context || this.musicStarted) return;
+
+    const musicBus = context.createGain();
+    const padFilter = context.createBiquadFilter();
+    padFilter.type = "lowpass";
+    padFilter.frequency.value = 460;
+    padFilter.Q.value = 0.55;
+    padFilter.connect(musicBus);
+    musicBus.connect(this.masterGain);
+    musicBus.gain.setValueAtTime(0.0001, context.currentTime);
+    musicBus.gain.setTargetAtTime(0.48, context.currentTime, 1.2);
+    this.musicBus = musicBus;
+
+    const oscillators = [];
+    for (const [frequency, detune] of [[55, 0], [82.41, -4], [110, 3], [164.81, 0]]) {
+      const oscillator = context.createOscillator();
+      const voiceGain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      oscillator.detune.value = detune;
+      voiceGain.gain.value = frequency === 55 ? 0.1 : 0.055;
+      oscillator.connect(voiceGain);
+      voiceGain.connect(padFilter);
+      oscillator.start();
+      oscillators.push(oscillator);
+    }
+
+    const lfo = context.createOscillator();
+    const lfoGain = context.createGain();
+    lfo.frequency.value = 0.065;
+    lfoGain.gain.value = 145;
+    lfo.connect(lfoGain);
+    lfoGain.connect(padFilter.frequency);
+    lfo.start();
+    oscillators.push(lfo);
+
+    const noiseBuffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+    const noiseData = noiseBuffer.getChannelData(0);
+    for (let index = 0; index < noiseData.length; index += 1) {
+      noiseData[index] = Math.random() * 2 - 1;
+    }
+    const noise = context.createBufferSource();
+    const noiseFilter = context.createBiquadFilter();
+    const noiseGain = context.createGain();
+    noise.buffer = noiseBuffer;
+    noise.loop = true;
+    noiseFilter.type = "lowpass";
+    noiseFilter.frequency.value = 170;
+    noiseGain.gain.value = 0.012;
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(musicBus);
+    noise.start();
+    this.musicNodes = [...oscillators, noise];
+    this.musicStarted = true;
+  }
+
+  stopMusic() {
+    if (!this.musicStarted || !this.context || !this.musicBus) return;
+    const nodes = this.musicNodes;
+    const musicBus = this.musicBus;
+    this.musicNodes = [];
+    this.musicBus = null;
+    this.musicStarted = false;
+    musicBus.gain.setTargetAtTime(0.0001, this.context.currentTime, 0.15);
+    window.setTimeout(() => {
+      for (const node of nodes) {
+        try {
+          node.stop();
+          node.disconnect();
+        } catch (error) {
+          if (error.name !== "InvalidStateError") {
+            console.warn("A background audio node could not be stopped.", error);
+          }
+        }
+      }
+      musicBus.disconnect();
+    }, 700);
+  }
+
+  playTone(startFrequency, endFrequency, duration, waveform, volume, delay = 0) {
+    const context = this.resumeContext();
+    if (!context || this.muted || this.paused || this.volume === 0) return;
+
+    const start = context.currentTime + delay;
+    const oscillator = context.createOscillator();
+    const envelope = context.createGain();
+    oscillator.type = waveform;
+    oscillator.frequency.setValueAtTime(Math.max(1, startFrequency), start);
+    oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, endFrequency), start + duration);
+    envelope.gain.setValueAtTime(0.0001, start);
+    envelope.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), start + 0.012);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    oscillator.connect(envelope);
+    envelope.connect(this.effectsGain);
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.02);
+  }
+
+  updateFootsteps(isMoving, delta) {
+    if (!isMoving) {
+      this.stepElapsed = 0;
+      return;
+    }
+    this.stepElapsed += delta;
+    if (this.stepElapsed >= 0.36) {
+      this.stepElapsed = 0;
+      this.playTone(82, 48, 0.085, "triangle", 0.1);
+    }
+  }
+
+  playJump() {
+    this.playTone(155, 310, 0.17, "sine", 0.075);
+  }
+
+  playProjectileLaunch() {
+    this.playTone(175, 690, 0.24, "sawtooth", 0.05);
+    this.playTone(320, 610, 0.16, "sine", 0.035);
+  }
+
+  playBumperHit() {
+    this.playTone(640, 210, 0.12, "triangle", 0.12);
+    this.playTone(980, 460, 0.075, "sine", 0.045);
+  }
+
+  playReceiverActivation() {
+    this.playTone(440, 440, 0.2, "sine", 0.07);
+    this.playTone(554.37, 554.37, 0.22, "sine", 0.06, 0.07);
+    this.playTone(659.25, 659.25, 0.25, "sine", 0.055, 0.14);
+  }
+
+  playWarning() {
+    const context = this.resumeContext();
+    if (!context || this.muted || this.paused || this.volume === 0) return;
+    const now = context.currentTime;
+    if (now - this.lastWarningAt < 0.6) return;
+    this.lastWarningAt = now;
+    this.playTone(740, 540, 0.16, "square", 0.055);
+    this.playTone(740, 540, 0.16, "square", 0.045, 0.2);
+  }
+
+  playLevelComplete() {
+    this.playTone(523.25, 523.25, 0.34, "sine", 0.065);
+    this.playTone(659.25, 659.25, 0.36, "sine", 0.06, 0.13);
+    this.playTone(783.99, 783.99, 0.42, "sine", 0.055, 0.26);
+    this.playTone(1046.5, 1046.5, 0.52, "sine", 0.05, 0.42);
+  }
+}
+
+const gameAudio = new GameAudio();
 
 function createFilamentPuzzle(config, timeLimit = 0) {
   const filamentSet = new Set(config.filaments);
@@ -560,6 +808,8 @@ function refreshKilnZoneReadouts() {
   for (const zone of kilnZones) {
     const elements = zone.elements;
     if (!elements) continue;
+    const wasOverheating = !elements.warning.hidden;
+    const wasCoreWarning = !elements.coreWarning.hidden;
     const meterMin = -200;
     const meterMax = zone.required + 30;
     const temperatureRatio = Math.max(
@@ -640,6 +890,8 @@ function refreshKilnZoneReadouts() {
     if (elements.coreWarning.textContent !== coreWarningText) {
       elements.coreWarning.textContent = coreWarningText;
     }
+    if ((overheating && !wasOverheating)
+      || (Boolean(coreWarningText) && !wasCoreWarning)) gameAudio.playWarning();
 
     if (zone.circuitActive) {
       activeCount += 1;
@@ -1102,6 +1354,7 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
   const color = projectileColor;
   const receiverButton = activePuzzle.receiverButtons.get(receiverId);
   if (receiver.color !== color || receiverId !== targetReceiverId) {
+    gameAudio.playWarning();
     receiverButton.dataset.state = "warning";
     activePuzzle.warningConnections.set(receiverId, color);
     reboundStatus.dataset.state = "warning";
@@ -1128,6 +1381,7 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
   }
 
   activePuzzle.connections.set(receiverId, color);
+  gameAudio.playReceiverActivation();
   activePuzzle.warningConnections.delete(receiverId);
   awardLevelPoints("connections", scoreRules.filamentConnection, `connection:${receiverId}`);
   activateKilnZone(receiverId);
@@ -1525,6 +1779,7 @@ function segmentCircleIntersection(start, end, receiver) {
 function finishProjectileAtReceiver(receiver, projectile) {
   if (!activePuzzle) return;
   if (!projectile.bounced) {
+    gameAudio.playWarning();
     reboundStatus.dataset.state = "warning";
     reboundStatus.textContent = "DIRECT CONTACT REJECTED // THE PROJECTILE MUST REBOUND FIRST.";
     filamentFeedback.dataset.state = "warning";
@@ -1545,6 +1800,7 @@ function updateEnergyProjectiles(delta) {
     layout,
     (receiver, projectile) => finishProjectileAtReceiver(receiver, projectile),
     () => {
+      gameAudio.playWarning();
       reboundStatus.dataset.state = "warning";
       reboundStatus.textContent = "SHOT MISSED // RETUNE THE BUMPER AND TRY AGAIN.";
       if (activePuzzle) updateFilamentPuzzleDisplay(activePuzzle);
@@ -2810,6 +3066,10 @@ function updateFrostHazardFeedback(walkways, viewportWidth) {
   }
 
   frostHazardStatus.dataset.state = state;
+  if (state === "warning" && frostHazardStatus.dataset.previousState !== "warning") {
+    gameAudio.playWarning();
+  }
+  frostHazardStatus.dataset.previousState = state;
   if (message !== frostHazardStatusText) {
     frostHazardStatusText = message;
     frostHazardStatus.textContent = message;
@@ -3059,6 +3319,10 @@ function updatePlayer(delta, width, height) {
   resolveGroundCollision(player, height - 28);
   resolveWorldBounds(player, worldWidth, height);
 
+  gameAudio.updateFootsteps(
+    moveDirection !== 0 && Math.abs(player.velocityX) > 45 && player.grounded,
+    boundedDelta
+  );
   player.animationTime += boundedDelta;
   updateCamera(width, boundedDelta);
   updateFrostHazardFeedback(platforms, width);
@@ -3079,6 +3343,7 @@ function updatePauseControls() {
 function toggleGamePause() {
   if (!levelActive || gameDialog.open) return;
   gamePaused = !gamePaused;
+  gameAudio.setPaused(gamePaused);
   pressedKeys.clear();
   if (gamePaused) clearInteractionHud();
   updatePauseControls();
@@ -3108,6 +3373,7 @@ function handlePlayerKeyDown(event) {
   if (movementKeys.has(event.code) || jumpKeys.has(event.code)) event.preventDefault();
 
   if (jumpKeys.has(event.code) && !pressedKeys.has(event.code) && player.grounded) {
+    gameAudio.playJump();
     player.velocityY = -physicsConfig.jumpSpeed;
     player.grounded = false;
   }
@@ -3143,11 +3409,22 @@ function loadSettings() {
   const defaults = {
     reduceMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     highContrast: false,
+    audioVolume: 0.35,
+    audioMuted: false,
   };
 
   try {
-    const savedSettings = JSON.parse(localStorage.getItem("cryogenic-settings") || "{}");
-    return { ...defaults, ...savedSettings };
+    const savedSettings = JSON.parse(localStorage.getItem("cryogenic-settings") || "{}") || {};
+    return {
+      ...defaults,
+      ...savedSettings,
+      audioVolume: Number.isFinite(savedSettings.audioVolume)
+        ? Math.max(0, Math.min(1, savedSettings.audioVolume))
+        : defaults.audioVolume,
+      audioMuted: typeof savedSettings.audioMuted === "boolean"
+        ? savedSettings.audioMuted
+        : defaults.audioMuted,
+    };
   } catch {
     return defaults;
   }
@@ -3164,6 +3441,9 @@ function saveSettings() {
 function applySettings() {
   gameApp.classList.toggle("menu-screen-reduce-motion", settings.reduceMotion);
   gameApp.classList.toggle("menu-screen-high-contrast", settings.highContrast);
+  gameAudio.setVolume(settings.audioVolume);
+  gameAudio.setMuted(settings.audioMuted);
+  updateAudioControls();
 
   const shouldAnimate = !settings.reduceMotion;
   if (shouldAnimate && !motionEnabled) {
@@ -3174,6 +3454,45 @@ function applySettings() {
     const bounds = canvas.getBoundingClientRect();
     drawVaultScene(context, bounds.width, bounds.height);
   }
+}
+
+function updateAudioControls() {
+  const muted = settings.audioMuted;
+  const available = gameAudio.isAvailable;
+  const soundToggleButton = document.querySelector("#sound-toggle-button");
+  if (soundToggleButton) {
+    soundToggleButton.disabled = !available;
+    soundToggleButton.setAttribute("aria-pressed", String(muted));
+    soundToggleButton.setAttribute("aria-label", muted ? "Unmute audio" : "Mute audio");
+    soundToggleButton.querySelector("[data-sound-icon]").textContent = muted ? "×" : "♫";
+    soundToggleButton.querySelector("[data-sound-label]").textContent = available
+      ? muted ? "SOUND OFF" : "SOUND ON"
+      : "AUDIO OFF";
+  }
+
+  const settingsMuteButton = document.querySelector("#settings-mute-button");
+  if (settingsMuteButton) {
+    settingsMuteButton.disabled = !available;
+    settingsMuteButton.setAttribute("aria-pressed", String(muted));
+    settingsMuteButton.textContent = available
+      ? muted ? "UNMUTE AUDIO" : "MUTE AUDIO"
+      : "AUDIO UNAVAILABLE";
+  }
+
+  const volumeInput = document.querySelector("#audio-volume");
+  const volumeOutput = document.querySelector("#audio-volume-value");
+  if (volumeInput) {
+    volumeInput.disabled = !available;
+    volumeInput.value = String(settings.audioVolume);
+  }
+  if (volumeOutput) volumeOutput.textContent = `${Math.round(settings.audioVolume * 100)}%`;
+}
+
+function toggleAudioMute() {
+  settings.audioMuted = !settings.audioMuted;
+  gameAudio.setMuted(settings.audioMuted);
+  saveSettings();
+  updateAudioControls();
 }
 
 function openDialog(title, kicker, content) {
@@ -3431,6 +3750,9 @@ function completeActiveLevel() {
   const stars = getStarRating(activeScoreRun.levelScore, getPossibleLevelScore(completedLevel));
   const scoreRecord = saveCompletedScore(completedLevel, stars);
   levelActive = false;
+  gameAudio.playLevelComplete();
+  gameAudio.stopMusic();
+  gameAudio.setPaused(false);
   pressedKeys.clear();
   clearInteractionHud();
   if (nextLevelId <= levelConfigurations.length) {
@@ -3477,6 +3799,8 @@ function failTimedChallenge() {
   if (!levelActive || !activePuzzle) return;
   const failedLevel = activeLevelConfig;
   levelActive = false;
+  gameAudio.playWarning();
+  gameAudio.stopMusic();
   pressedKeys.clear();
   clearInteractionHud();
   openDialog(
@@ -3501,7 +3825,7 @@ function failTimedChallenge() {
 function openSettings() {
   openDialog(
     "Settings",
-    "DISPLAY OPTIONS",
+    "AUDIO & DISPLAY",
     `<div class="settings-list">
       <label class="setting-row" for="reduce-motion">
         <span class="setting-copy"><strong>Reduce motion</strong><small>Limit snowfall and ambient animation.</small></span>
@@ -3512,8 +3836,21 @@ function openSettings() {
         <input id="high-contrast" type="checkbox" data-setting="highContrast" ${settings.highContrast ? "checked" : ""} />
       </label>
     </div>
+    <section class="audio-settings" aria-label="Audio settings">
+      <div class="audio-setting-heading">
+        <strong>Sound volume</strong>
+        <output id="audio-volume-value" for="audio-volume">${Math.round(settings.audioVolume * 100)}%</output>
+      </div>
+      <input id="audio-volume" class="audio-volume" type="range" min="0" max="1" step="0.01"
+        data-setting="audioVolume" value="${settings.audioVolume}" aria-label="Sound volume" />
+      <button id="settings-mute-button" class="audio-mute-button" type="button" data-action="toggle-audio-mute">
+        ${settings.audioMuted ? "UNMUTE AUDIO" : "MUTE AUDIO"}
+      </button>
+      <p class="dialog-note">Audio is synthesized locally. If Web Audio is unavailable, the game remains playable without sound.</p>
+    </section>
     <p class="dialog-note">Preferences are saved in this browser.</p>`
   );
+  updateAudioControls();
 }
 
 function openHelp() {
@@ -3528,7 +3865,7 @@ function openHelp() {
       <li>Use the <strong>Pause</strong> control or <strong>Escape</strong> to pause and resume an operation.</li>
       <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
       <li><strong>Continue</strong> returns to your latest locally saved level.</li>
-      <li>Adjust motion and contrast from <strong>Settings</strong>.</li>
+      <li>      Adjust sound, motion, and contrast from <strong>Settings</strong>; mute audio from the in-game HUD.</li>
     </ol>
     <p class="dialog-note">Each operation introduces a new mechanic: color matching, manual rebound aiming, kiln and core regulation, then frost hazards. Every filament must rebound before it can activate a matching receiver.</p>`
   );
@@ -3558,6 +3895,7 @@ function startLevel(level, isContinue = false) {
 
   gameDialog.close();
   gamePaused = false;
+  gameAudio.setPaused(false);
   updatePauseControls();
   storageDoorOpen = false;
   activeLevelConfig = config;
@@ -3596,6 +3934,7 @@ function startLevel(level, isContinue = false) {
   environmentStatus.textContent = "STANDBY";
   levelActive = true;
   gameApp.classList.add("is-playing");
+  gameAudio.startMusic();
   pressedKeys.clear();
   resetPlayer();
   lastFrameTime = 0;
@@ -3629,6 +3968,8 @@ function returnToMenu() {
   gameDialog.close();
   levelActive = false;
   gamePaused = false;
+  gameAudio.setPaused(false);
+  gameAudio.stopMusic();
   updatePauseControls();
   pressedKeys.clear();
   clearInteractionHud();
@@ -3663,6 +4004,8 @@ function handleMenuAction(actionButton) {
     case "exit":
       levelActive = false;
       gamePaused = false;
+      gameAudio.setPaused(false);
+      gameAudio.stopMusic();
       updatePauseControls();
       pressedKeys.clear();
       clearInteractionHud();
@@ -3696,6 +4039,9 @@ function handleMenuAction(actionButton) {
     case "toggle-pause":
       toggleGamePause();
       break;
+    case "toggle-audio-mute":
+      toggleAudioMute();
+      break;
     case "close-panel":
       gameDialog.close();
       break;
@@ -3728,6 +4074,7 @@ launchProjectileButton.addEventListener("click", () => {
     activePuzzle.selectedReceiverId,
     source
   );
+  gameAudio.playProjectileLaunch();
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = "ENERGY PROJECTILE IN FLIGHT // TRACKING REBOUND.";
   filamentFeedback.dataset.state = "idle";
@@ -3736,9 +4083,19 @@ launchProjectileButton.addEventListener("click", () => {
   updateReboundControls();
 });
 
+document.addEventListener("input", (event) => {
+  const settingInput = event.target.closest('[data-setting="audioVolume"]');
+  if (!settingInput) return;
+  settings.audioVolume = Number(settingInput.value);
+  gameAudio.setVolume(settings.audioVolume);
+  saveSettings();
+  updateAudioControls();
+});
+
 document.addEventListener("change", (event) => {
   const settingInput = event.target.closest("[data-setting]");
   if (!settingInput) return;
+  if (settingInput.dataset.setting === "audioVolume") return;
 
   settings[settingInput.dataset.setting] = settingInput.checked;
   saveSettings();
