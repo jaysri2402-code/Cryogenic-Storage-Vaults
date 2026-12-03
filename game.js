@@ -24,6 +24,18 @@ const levelTitle = document.querySelector("#level-title");
 const levelObjective = document.querySelector("#level-objective");
 const levelFooterSector = document.querySelector("#level-footer-sector");
 const frostHazardStatus = document.querySelector("#frost-hazard-status");
+const hudCoreCard = document.querySelector(".hud-core");
+const hudCoreStability = document.querySelector("#hud-core-stability");
+const hudCoreMeter = document.querySelector("#hud-core-meter");
+const hudCoreStatus = document.querySelector("#hud-core-status");
+const hudKilnCard = document.querySelector(".hud-kiln");
+const hudKilnTemperature = document.querySelector("#hud-kiln-temperature");
+const hudKilnStatus = document.querySelector("#hud-kiln-status");
+const hudPuzzleMeter = document.querySelector("#hud-puzzle-meter");
+const hudPuzzleStatus = document.querySelector("#hud-puzzle-status");
+const pauseButton = document.querySelector("#pause-button");
+const pauseOverlay = document.querySelector("#pause-overlay");
+const pauseResumeButton = pauseOverlay.querySelector('[data-action="toggle-pause"]');
 const interactionPrompt = document.querySelector("#interaction-prompt");
 const interactionFeedback = document.querySelector("#interaction-feedback");
 const filamentPuzzlePanel = document.querySelector(".filament-puzzle");
@@ -45,6 +57,7 @@ const levelScoreReadout = document.querySelector("#level-score");
 const settings = loadSettings();
 let motionEnabled = !settings.reduceMotion;
 let levelActive = false;
+let gamePaused = false;
 let lastFrameTime = 0;
 let levelElapsedTime = 0;
 let frostHazardStatusText = "";
@@ -657,6 +670,63 @@ function refreshKilnZoneReadouts() {
       : overheatingCount
         ? "COOLING"
         : "REGULATING";
+  updateHudTelemetry();
+}
+
+function updateHudTelemetry() {
+  const zones = getActiveKilnZones();
+  if (zones.length === 0) {
+    delete hudCoreCard.dataset.state;
+    delete hudKilnCard.dataset.state;
+    hudCoreStability.textContent = "—";
+    hudCoreMeter.style.width = "0%";
+    hudCoreMeter.parentElement.setAttribute("aria-valuenow", "0");
+    hudCoreMeter.parentElement.setAttribute("aria-valuetext", "No monitored cores");
+    hudCoreStatus.textContent = "NO ACTIVE CORES";
+    hudKilnTemperature.textContent = "—";
+    hudKilnStatus.textContent = "NO ACTIVE KILN ARRAY";
+    return;
+  }
+
+  const averageCondition = Math.round(
+    zones.reduce((total, zone) => total + zone.coreCondition, 0) / zones.length
+  );
+  const stableCoreCount = zones.filter((zone) => {
+    const safeRange = getCoreSafeRange(zone);
+    return zone.coreCondition >= scoreRules.coreStabilityThreshold
+      && zone.current >= safeRange.min
+      && zone.current <= safeRange.max;
+  }).length;
+  const activeZones = zones.filter((zone) => zone.circuitActive);
+  const temperatureZones = activeZones.length > 0 ? activeZones : zones;
+  const warmestZone = temperatureZones.reduce(
+    (warmest, zone) => zone.current > warmest.current ? zone : warmest,
+    temperatureZones[0]
+  );
+  const kilnState = !warmestZone.circuitActive
+    ? "CRYO STANDBY"
+    : warmestZone.current > warmestZone.safeMax
+      ? "OVERHEATING"
+      : warmestZone.phase === "regulated"
+        ? "REGULATED"
+        : warmestZone.phase === "cooling"
+          ? "COOLING"
+          : "HEATING";
+
+  hudCoreCard.dataset.state = averageCondition < scoreRules.coreStabilityThreshold
+    ? "warning"
+    : "stable";
+  hudKilnCard.dataset.state = kilnState === "OVERHEATING" ? "warning" : "stable";
+  hudCoreStability.textContent = `${averageCondition}%`;
+  hudCoreMeter.style.width = `${averageCondition}%`;
+  hudCoreMeter.parentElement.setAttribute("aria-valuenow", String(averageCondition));
+  hudCoreMeter.parentElement.setAttribute(
+    "aria-valuetext",
+    `${averageCondition} percent average core condition`
+  );
+  hudCoreStatus.textContent = `${stableCoreCount}/${zones.length} CORES IN SAFE RANGE`;
+  hudKilnTemperature.textContent = `${warmestZone.current.toFixed(1)}°C`;
+  hudKilnStatus.textContent = `${warmestZone.label} // ${kilnState}`;
 }
 
 function resetKilnZones() {
@@ -838,12 +908,33 @@ function updateFilamentPuzzleDisplay(puzzle) {
     else button.dataset.state = "idle";
   }
 
-  puzzleProgress.textContent = `${puzzle.connections.size} / ${puzzle.config.receivers.length}`;
+  const completedCount = puzzle.connections.size;
+  const receiverCount = puzzle.config.receivers.length;
+  const progressPercent = Math.round(completedCount / receiverCount * 100);
+  puzzleProgress.textContent = `${completedCount} / ${receiverCount}`;
   puzzleProgress.setAttribute(
     "aria-label",
-    `${puzzle.connections.size} of ${puzzle.config.receivers.length} receivers activated`
+    `${completedCount} of ${receiverCount} receivers activated`
+  );
+  hudPuzzleMeter.style.width = `${progressPercent}%`;
+  hudPuzzleMeter.parentElement.setAttribute("aria-valuenow", String(progressPercent));
+  hudPuzzleStatus.textContent = completedCount === receiverCount
+    ? "ALL RECEIVERS ONLINE"
+    : `${receiverCount - completedCount} RECEIVER${receiverCount - completedCount === 1 ? "" : "S"} REMAINING`;
+  hudPuzzleMeter.parentElement.setAttribute(
+    "aria-valuetext",
+    `${completedCount} of ${receiverCount} receivers online`
   );
   renderFilamentConnections(puzzle);
+}
+
+function resetPuzzleHud() {
+  puzzleProgress.textContent = "—";
+  puzzleProgress.setAttribute("aria-label", "No puzzle required in this level");
+  hudPuzzleMeter.style.width = "0%";
+  hudPuzzleMeter.parentElement.setAttribute("aria-valuenow", "0");
+  hudPuzzleMeter.parentElement.setAttribute("aria-valuetext", "No puzzle in this level");
+  hudPuzzleStatus.textContent = "NO ACTIVE PUZZLE";
 }
 
 function renderFilamentConnections(puzzle) {
@@ -2974,8 +3065,39 @@ function updatePlayer(delta, width, height) {
   updateNearbyInteractable(width, height, worldWidth);
 }
 
+function updatePauseControls() {
+  pauseOverlay.hidden = !gamePaused;
+  for (const element of levelView.children) {
+    if (element !== pauseOverlay) element.inert = gamePaused;
+  }
+  pauseButton.setAttribute("aria-pressed", String(gamePaused));
+  pauseButton.setAttribute("aria-label", gamePaused ? "Resume game" : "Pause game");
+  pauseButton.querySelector("[data-pause-icon]").textContent = gamePaused ? "▶" : "Ⅱ";
+  pauseButton.querySelector("[data-pause-label]").textContent = gamePaused ? "RESUME" : "PAUSE";
+}
+
+function toggleGamePause() {
+  if (!levelActive || gameDialog.open) return;
+  gamePaused = !gamePaused;
+  pressedKeys.clear();
+  if (gamePaused) clearInteractionHud();
+  updatePauseControls();
+  if (gamePaused) {
+    pauseResumeButton.focus({ preventScroll: true });
+  } else {
+    lastFrameTime = 0;
+    pauseButton.focus({ preventScroll: true });
+  }
+}
+
 function handlePlayerKeyDown(event) {
   if (!levelActive || gameDialog.open) return;
+  if (event.code === "Escape") {
+    event.preventDefault();
+    if (!event.repeat) toggleGamePause();
+    return;
+  }
+  if (gamePaused) return;
   if (event.target instanceof Element
     && event.target.closest("button, a, input, select, textarea, [contenteditable='true']")) return;
   if (event.code === interactionKey) {
@@ -3002,9 +3124,9 @@ function animate(timestamp) {
   const delta = lastFrameTime ? Math.min((timestamp - lastFrameTime) / 1000, 0.04) : 0;
   lastFrameTime = timestamp;
 
-  if (levelActive) updatePlayer(delta, bounds.width, bounds.height);
-  if (levelActive) updatePuzzleTimer(delta);
-  if (levelActive) {
+  if (levelActive && !gamePaused) updatePlayer(delta, bounds.width, bounds.height);
+  if (levelActive && !gamePaused) updatePuzzleTimer(delta);
+  if (levelActive && !gamePaused) {
     updateEnergyProjectiles(delta);
     updateKilnZones(delta);
     drawReboundPuzzle();
@@ -3012,7 +3134,8 @@ function animate(timestamp) {
       completeActiveLevel();
     }
   }
-  drawVaultScene(context, bounds.width, bounds.height, motionEnabled ? timestamp : 0);
+  const sceneTimestamp = gamePaused || !motionEnabled ? 0 : timestamp;
+  drawVaultScene(context, bounds.width, bounds.height, sceneTimestamp);
   requestAnimationFrame(animate);
 }
 
@@ -3402,6 +3525,7 @@ function openHelp() {
       <li>Press <strong>Start Mission</strong> to enter the Frozen Entry Chamber.</li>
       <li>Move with <strong>A/D</strong> or the arrow keys; jump with <strong>Space</strong>, <strong>W</strong>, or Up.</li>
       <li>Press <strong>E</strong> near a lit object to use pyrometer panels, receivers, kiln switches, core monitors, and storage doors.</li>
+      <li>Use the <strong>Pause</strong> control or <strong>Escape</strong> to pause and resume an operation.</li>
       <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
       <li><strong>Continue</strong> returns to your latest locally saved level.</li>
       <li>Adjust motion and contrast from <strong>Settings</strong>.</li>
@@ -3433,6 +3557,8 @@ function startLevel(level, isContinue = false) {
   }
 
   gameDialog.close();
+  gamePaused = false;
+  updatePauseControls();
   storageDoorOpen = false;
   activeLevelConfig = config;
   activeScoreRun = createScoreRun(config);
@@ -3466,6 +3592,7 @@ function startLevel(level, isContinue = false) {
     `Energy projectile trajectory preview with ${receiverCount} receivers and ${bumperCount} rebound surfaces`
   );
   if (activePuzzle) renderFilamentPuzzle(activePuzzle);
+  else resetPuzzleHud();
   environmentStatus.textContent = "STANDBY";
   levelActive = true;
   gameApp.classList.add("is-playing");
@@ -3477,6 +3604,7 @@ function startLevel(level, isContinue = false) {
   exitView.hidden = true;
   levelView.hidden = false;
   resetKilnZones();
+  updateHudTelemetry();
   if (activePuzzle) updateFilamentPuzzleDisplay(activePuzzle);
   resizeReboundCanvas();
   updateReboundControls();
@@ -3500,6 +3628,8 @@ function continueGame() {
 function returnToMenu() {
   gameDialog.close();
   levelActive = false;
+  gamePaused = false;
+  updatePauseControls();
   pressedKeys.clear();
   clearInteractionHud();
   gameApp.classList.remove("is-playing");
@@ -3532,6 +3662,8 @@ function handleMenuAction(actionButton) {
       break;
     case "exit":
       levelActive = false;
+      gamePaused = false;
+      updatePauseControls();
       pressedKeys.clear();
       clearInteractionHud();
       gameApp.classList.remove("is-playing");
@@ -3560,6 +3692,9 @@ function handleMenuAction(actionButton) {
     }
     case "menu":
       returnToMenu();
+      break;
+    case "toggle-pause":
+      toggleGamePause();
       break;
     case "close-panel":
       gameDialog.close();
