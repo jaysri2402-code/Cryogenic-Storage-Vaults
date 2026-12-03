@@ -852,6 +852,13 @@ body {
   color: #d3a56d;
 }
 
+.menu-action:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
 .panel-footnote {
   margin: 0;
   min-height: 36px;
@@ -869,6 +876,17 @@ body {
 .panel-footnote span {
   color: var(--menu-cyan);
   font-size: 7px;
+}
+
+.save-status {
+  margin: 0;
+  padding: 0 16px;
+  color: #e4b46c;
+  font: 9px/1.5 "DM Mono", monospace;
+}
+
+.save-status:empty {
+  display: none;
 }
 
 .menu-footer {
@@ -2731,7 +2749,8 @@ body {
 }
 
 .keyboard-settings,
-.fullscreen-settings {
+.fullscreen-settings,
+.reset-progress-settings {
   margin-top: 16px;
   padding: 14px;
   border: 1px solid rgba(98, 226, 245, 0.24);
@@ -2743,6 +2762,23 @@ body {
   color: #8fe9f3;
   font: 9px "DM Mono", monospace;
   letter-spacing: 0.08em;
+}
+
+.reset-progress-settings {
+  border-color: rgba(230, 173, 101, 0.34);
+}
+
+.reset-progress-settings p {
+  margin: 0;
+  color: #a9bdc3;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.reset-progress-settings .audio-mute-button {
+  margin-top: 12px;
+  border-color: rgba(230, 173, 101, 0.52);
+  color: #ffe4c2;
 }
 
 .control-list {

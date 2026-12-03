@@ -36,6 +36,7 @@ const hudPuzzleStatus = document.querySelector("#hud-puzzle-status");
 const pauseButton = document.querySelector("#pause-button");
 const pauseOverlay = document.querySelector("#pause-overlay");
 const pauseResumeButton = pauseOverlay.querySelector('[data-action="toggle-pause"]');
+const saveStatus = document.querySelector("#save-status");
 const interactionPrompt = document.querySelector("#interaction-prompt");
 const interactionFeedback = document.querySelector("#interaction-feedback");
 const filamentPuzzlePanel = document.querySelector(".filament-puzzle");
@@ -54,9 +55,9 @@ const launchProjectileButton = document.querySelector("#launch-projectile");
 const reboundStatus = document.querySelector("#rebound-status");
 const totalScoreReadout = document.querySelector("#total-score");
 const levelScoreReadout = document.querySelector("#level-score");
+let levelActive = false;
 const settings = loadSettings();
 let motionEnabled = !settings.reduceMotion;
-let levelActive = false;
 let gamePaused = false;
 let lastFrameTime = 0;
 let levelElapsedTime = 0;
@@ -68,6 +69,7 @@ let storageDoorOpen = false;
 let activePuzzle = null;
 let activeLevelConfig = null;
 let activeScoreRun = null;
+let progressStorageAvailable = true;
 const levelConfigurations = window.CRYOGENIC_LEVELS;
 const interactionHighlightTimers = new Map();
 const camera = { x: 0 };
@@ -118,7 +120,6 @@ const achievementDefinitions = [
   { id: "core-keeper", label: "CORE KEEPER", description: "Stabilize every active energy core." },
   { id: "efficient-operator", label: "EFFICIENT OPERATOR", description: "Earn at least 180 efficiency bonus points." },
 ];
-const scoreProfile = loadScoreProfile();
 const kilnAmbientTemperature = -184.6;
 const kilnZoneConfig = [
   { id: "kiln-01", label: "KILN 01", receiverId: "receiver-01", color: "green", required: 180 },
@@ -140,6 +141,23 @@ const kilnZones = kilnZoneConfig.map((zone) => ({
   elements: null,
 }));
 let kilnDisplayTimer = 0;
+const progressStorageKey = "cryogenic-progress";
+let loadedProgress = loadProgressData();
+const scoreProfile = loadedProgress ? loadedProgress.scoreProfile : loadScoreProfile();
+const completedLevelIds = new Set(
+  loadedProgress
+    ? loadedProgress.completedLevels
+    : Object.keys(scoreProfile.levels).map(Number)
+);
+let playerProgress = loadedProgress ? loadedProgress.playerProgress : null;
+let continueLevelId = loadedProgress ? loadedProgress.continueLevelId : null;
+const unlockImpliedByCompletion = completedLevelIds.size
+  ? Math.max(...completedLevelIds) + 1
+  : 1;
+let highestUnlockedLevel = loadedProgress
+  ? loadedProgress.unlockedLevel
+  : Math.min(levelConfigurations.length, unlockImpliedByCompletion);
+let progressAutosaveElapsed = 0;
 
 class EnergyProjectile {
   constructor(color, targetReceiverId, origin, speed = 360) {
@@ -940,7 +958,9 @@ function refreshKilnZoneReadouts() {
   }
 
   const zoneCount = getActiveKilnZones().length;
-  const minimumCoreCondition = activeLevelConfig.minimumCoreCondition || 0;
+  const minimumCoreCondition = activeLevelConfig
+    ? activeLevelConfig.minimumCoreCondition || 0
+    : 0;
   const recoveringCoreCount = getActiveKilnZones()
     .filter((zone) => zone.coreCondition < minimumCoreCondition).length;
   const waitingForCoreRecovery = minimumCoreCondition > 0
@@ -1305,6 +1325,7 @@ function selectFilament(color) {
     reboundStatus.dataset.state = "idle";
     reboundStatus.textContent = "SELECT A FILAMENT AND RECEIVER TO BEGIN AIMING.";
   }
+  savePlayerProgress();
 }
 
 function formatPuzzleTime(seconds) {
@@ -1384,6 +1405,7 @@ function routeFilament(receiverId) {
     ? `${receiver.label} selected. Rotate the bumper until the trajectory preview locks on.`
     : `${receiver.label} selected. The bumper is auto-aimed for this color test.`;
   setReboundAimStatus();
+  savePlayerProgress();
 }
 
 function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
@@ -1447,6 +1469,8 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
   updateReboundControls();
   if (completed === total && activeLevelConfig.goal === "connect-filaments") {
     completeActiveLevel();
+  } else {
+    savePlayerProgress();
   }
 }
 
@@ -3485,6 +3509,7 @@ function toggleKilnCoolingSwitch(zone) {
     `${zone.label} MANUAL COOLING ${zone.manualCooling ? "ENABLED // SETPOINT PROTECTED" : "DISABLED // AUTO REGULATION RESTORED"}.`,
     zone.manualCooling ? "success" : "info"
   );
+  savePlayerProgress();
 }
 
 function inspectEnergyCore(zone) {
@@ -3607,6 +3632,7 @@ function toggleGamePause() {
   pressedKeys.clear();
   if (gamePaused) clearInteractionHud();
   updatePauseControls();
+  if (gamePaused) savePlayerProgress();
   if (gamePaused) {
     pauseResumeButton.focus({ preventScroll: true });
   } else {
@@ -3633,7 +3659,10 @@ function handlePlayerKeyDown(event) {
     && event.target.closest("button, a, input, select, textarea, [contenteditable='true']")) return;
   if (event.code === interactionKey) {
     event.preventDefault();
-    if (!event.repeat) interactWithNearbyObject();
+    if (!event.repeat) {
+      interactWithNearbyObject();
+      savePlayerProgress();
+    }
     return;
   }
   if (movementKeys.has(event.code) || jumpKeys.has(event.code)) event.preventDefault();
@@ -3664,6 +3693,13 @@ function animate(timestamp) {
     drawReboundPuzzle();
     if (activeLevelConfig.goal === "regulate-kilns" && areAllZonesRegulated()) {
       completeActiveLevel();
+    }
+  }
+  if (levelActive && !gamePaused) {
+    progressAutosaveElapsed += delta;
+    if (progressAutosaveElapsed >= 2) {
+      progressAutosaveElapsed = 0;
+      savePlayerProgress();
     }
   }
   const sceneTimestamp = gamePaused || !motionEnabled ? 0 : timestamp;
@@ -3702,7 +3738,9 @@ function loadSettings() {
         ? savedSettings.audioMuted
         : defaults.audioMuted,
     };
-  } catch {
+  } catch (error) {
+    console.warn("Saved settings could not be loaded; defaults were applied.", error);
+    setSaveStatus("Saved settings were invalid and defaults were applied.");
     return defaults;
   }
 }
@@ -3710,8 +3748,9 @@ function loadSettings() {
 function saveSettings() {
   try {
     localStorage.setItem("cryogenic-settings", JSON.stringify(settings));
-  } catch {
-    // Settings still apply for the current session when storage is unavailable.
+  } catch (error) {
+    console.warn("Settings could not be saved to browser storage.", error);
+    setSaveStatus("Settings could not be saved. Check browser storage availability.");
   }
 }
 
@@ -3819,35 +3858,295 @@ function openDialog(title, kicker, content) {
   dialogTitle.textContent = title;
   dialogKicker.innerHTML = `<span></span> ${kicker}`;
   dialogContent.innerHTML = content;
-  gameDialog.showModal();
+  if (!gameDialog.open) gameDialog.showModal();
   updatePauseControls();
+}
+
+function setSaveStatus(message) {
+  if (saveStatus) saveStatus.textContent = message;
+  if (message && levelActive && levelStatus) levelStatus.textContent = message;
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeScoreProfile(saved, strict = false) {
+  if (!isPlainObject(saved) || !isPlainObject(saved.levels) || !Array.isArray(saved.badges)) {
+    return null;
+  }
+
+  const levels = {};
+  for (const [levelId, record] of Object.entries(saved.levels)) {
+    const config = levelConfigurations.find((item) => String(item.id) === levelId);
+    const validScore = record && Number.isSafeInteger(record.bestScore)
+      && record.bestScore >= 0
+      && config
+      && record.bestScore <= getPossibleLevelScore(config);
+    const validStars = record && Number.isInteger(record.bestStars)
+      && record.bestStars >= 0
+      && record.bestStars <= 3;
+    if (!validScore || !validStars) {
+      if (strict) return null;
+      continue;
+    }
+    levels[levelId] = {
+      bestScore: record.bestScore,
+      bestStars: record.bestStars,
+    };
+  }
+
+  const knownBadges = new Set(achievementDefinitions.map((badge) => badge.id));
+  const badges = [...new Set(saved.badges.filter((badgeId) => knownBadges.has(badgeId)))];
+  if (strict && badges.length !== saved.badges.length) return null;
+  const totalScore = Object.values(levels)
+    .reduce((total, record) => total + record.bestScore, 0);
+  if (strict && (!Number.isSafeInteger(saved.totalScore) || saved.totalScore !== totalScore)) {
+    return null;
+  }
+  return { totalScore, levels, badges };
+}
+
+function validatePlayerProgress(saved) {
+  if (!isPlainObject(saved) || !Number.isInteger(saved.levelId)) return null;
+  const config = levelConfigurations.find((item) => item.id === saved.levelId);
+  const validNumber = (value, min, max) => (
+    Number.isFinite(value) && value >= min && value <= max
+  );
+  const validPlayer = isPlainObject(saved.player)
+    && validNumber(saved.player.x, 0, 10000000)
+    && validNumber(saved.player.y, -10000, 10000)
+    && validNumber(saved.player.velocityX, -2000, 2000)
+    && validNumber(saved.player.velocityY, -2000, 2000)
+    && (saved.player.facing === -1 || saved.player.facing === 1)
+    && typeof saved.player.grounded === "boolean"
+    && validNumber(saved.player.animationTime, 0, 10000000);
+  if (!config || !validPlayer
+    || !validNumber(saved.cameraX, 0, 10000000)
+    || !validNumber(saved.elapsedTime, 0, 100000000)
+    || !validNumber(saved.reboundAngle, -90, 90)
+    || typeof saved.storageDoorOpen !== "boolean"
+    || !isPlainObject(saved.scoreRun)
+    || saved.scoreRun.levelId !== config.id) return null;
+
+  let puzzle = null;
+  if (config.puzzle) {
+    const value = saved.puzzle;
+    if (!isPlainObject(value) || !Array.isArray(value.connections)
+      || typeof value.timerStarted !== "boolean"
+      || !validNumber(value.timeRemaining, 0, config.timeLimit || 0)
+      || (value.timerStarted && (!config.timeLimit || value.timeRemaining <= 0))
+      || (value.selectedColor !== null && !config.puzzle.filaments.includes(value.selectedColor))) {
+      return null;
+    }
+    const receiverById = new Map(config.puzzle.receivers.map((receiver) => [receiver.id, receiver]));
+    const connections = [];
+    for (const connection of value.connections) {
+      const receiver = isPlainObject(connection) && receiverById.get(connection.receiverId);
+      if (!receiver || connection.color !== receiver.color
+        || connections.some((item) => item.receiverId === connection.receiverId)) return null;
+      connections.push({ receiverId: connection.receiverId, color: connection.color });
+    }
+    if (value.selectedReceiverId !== null
+      && (!receiverById.has(value.selectedReceiverId)
+        || connections.some((item) => item.receiverId === value.selectedReceiverId)
+        || value.selectedColor === null)) return null;
+    puzzle = {
+      connections,
+      selectedColor: value.selectedColor,
+      selectedReceiverId: value.selectedReceiverId,
+      timerStarted: value.timerStarted,
+      timeRemaining: value.timeRemaining,
+    };
+  } else if (saved.puzzle !== null) {
+    return null;
+  }
+
+  const expectedZones = kilnZoneConfig.filter((zone) => (
+    config.kilnReceiverIds.includes(zone.receiverId)
+  ));
+  if (!Array.isArray(saved.kilnZones) || saved.kilnZones.length !== expectedZones.length) {
+    return null;
+  }
+  const kilnZoneIds = new Set();
+  const kilnSnapshots = [];
+  for (const value of saved.kilnZones) {
+    if (!isPlainObject(value)) return null;
+    const zone = expectedZones.find((item) => item.id === value.id);
+    if (!zone || kilnZoneIds.has(value.id)
+      || !validNumber(value.current, -250, 1000)
+      || typeof value.circuitActive !== "boolean"
+      || typeof value.manualCooling !== "boolean"
+      || !["locked", "heating", "cooling", "regulated"].includes(value.phase)
+      || !validNumber(value.coreCondition, 0, 100)
+      || (!value.circuitActive && (value.phase !== "locked" || value.manualCooling))
+      || (value.circuitActive && value.phase === "locked")) return null;
+    kilnZoneIds.add(value.id);
+    kilnSnapshots.push({
+      id: value.id,
+      current: value.current,
+      circuitActive: value.circuitActive,
+      manualCooling: value.manualCooling,
+      phase: value.phase,
+      coreCondition: value.coreCondition,
+    });
+  }
+
+  const scoreRun = saved.scoreRun;
+  const scoreCategories = [
+    "connections",
+    "regulations",
+    "cores",
+    "puzzleCompletion",
+    "completion",
+    "efficiency",
+  ];
+  if (!isPlainObject(scoreRun.breakdown)) return null;
+  const breakdown = {};
+  let levelScore = 0;
+  for (const category of scoreCategories) {
+    const points = scoreRun.breakdown[category];
+    if (!Number.isSafeInteger(points) || points < 0) return null;
+    breakdown[category] = points;
+    levelScore += points;
+  }
+  if (!Number.isSafeInteger(scoreRun.levelScore) || scoreRun.levelScore !== levelScore
+    || levelScore > getPossibleLevelScore(config)
+    || !Array.isArray(scoreRun.awarded)
+    || !Array.isArray(scoreRun.earnedBadges)) return null;
+
+  const validAwardIds = new Set([
+    ...(config.puzzle
+      ? config.puzzle.receivers.map((receiver) => `connection:${receiver.id}`)
+      : []),
+    ...expectedZones.flatMap((zone) => [`regulation:${zone.id}`, `core:${zone.id}`]),
+    ...(config.puzzle ? ["puzzle-completion"] : []),
+    "level-completion",
+    "efficiency-bonus",
+  ]);
+  if (scoreRun.awarded.some((id) => !validAwardIds.has(id))
+    || new Set(scoreRun.awarded).size !== scoreRun.awarded.length) return null;
+  const knownBadges = new Set(achievementDefinitions.map((badge) => badge.id));
+  if (scoreRun.earnedBadges.some((id) => !knownBadges.has(id))
+    || new Set(scoreRun.earnedBadges).size !== scoreRun.earnedBadges.length) return null;
+
+  return {
+    levelId: config.id,
+    player: {
+      x: saved.player.x,
+      y: saved.player.y,
+      velocityX: saved.player.velocityX,
+      velocityY: saved.player.velocityY,
+      facing: saved.player.facing,
+      grounded: saved.player.grounded,
+      animationTime: saved.player.animationTime,
+    },
+    cameraX: saved.cameraX,
+    elapsedTime: saved.elapsedTime,
+    reboundAngle: saved.reboundAngle,
+    storageDoorOpen: saved.storageDoorOpen,
+    puzzle,
+    kilnZones: kilnSnapshots,
+    scoreRun: {
+      levelId: config.id,
+      levelScore,
+      breakdown,
+      awarded: [...scoreRun.awarded],
+      earnedBadges: [...scoreRun.earnedBadges],
+    },
+  };
+}
+
+function validateProgressSave(saved) {
+  if (!isPlainObject(saved) || saved.version !== 1
+    || !Number.isInteger(saved.unlockedLevel)
+    || saved.unlockedLevel < 1
+    || saved.unlockedLevel > levelConfigurations.length) return null;
+
+  const profile = normalizeScoreProfile(saved.scoreProfile, true);
+  const knownLevelIds = new Set(levelConfigurations.map((config) => config.id));
+  if (!profile || !Array.isArray(saved.completedLevels)
+    || new Set(saved.completedLevels).size !== saved.completedLevels.length
+    || saved.completedLevels.some((id) => !knownLevelIds.has(id) || id > saved.unlockedLevel)
+    || !Number.isSafeInteger(saved.totalScore)
+    || saved.totalScore !== profile.totalScore
+    || !Array.isArray(saved.achievements)) return null;
+  const completed = new Set(saved.completedLevels.map(String));
+  if (Object.keys(profile.levels).some((id) => !completed.has(id))
+    || completed.size !== Object.keys(profile.levels).length) return null;
+  const highestCompleted = saved.completedLevels.length
+    ? Math.max(...saved.completedLevels)
+    : 0;
+  if (saved.unlockedLevel < Math.min(levelConfigurations.length, highestCompleted + 1)) return null;
+
+  const achievements = [...new Set(saved.achievements)];
+  if (achievements.length !== saved.achievements.length
+    || achievements.some((id) => !profile.badges.includes(id))) return null;
+  if (achievements.length !== profile.badges.length) return null;
+
+  const playerSnapshot = saved.playerProgress === null
+    ? null
+    : validatePlayerProgress(saved.playerProgress);
+  if ((saved.playerProgress !== null && !playerSnapshot)
+    || (saved.continueLevelId !== null
+      && (!Number.isInteger(saved.continueLevelId)
+        || saved.continueLevelId < 1
+        || saved.continueLevelId > saved.unlockedLevel))
+    || (playerSnapshot && saved.continueLevelId !== playerSnapshot.levelId)) return null;
+
+  return {
+    version: 1,
+    unlockedLevel: saved.unlockedLevel,
+    completedLevels: [...completed].map(Number).sort((a, b) => a - b),
+    totalScore: profile.totalScore,
+    achievements: [...profile.badges],
+    scoreProfile: profile,
+    playerProgress: playerSnapshot,
+    continueLevelId: saved.continueLevelId,
+  };
+}
+
+function loadProgressData() {
+  let serialized;
+  try {
+    serialized = localStorage.getItem(progressStorageKey);
+  } catch (error) {
+    progressStorageAvailable = false;
+    console.warn("Saved progress could not be read from browser storage.", error);
+    setSaveStatus("Saved progress is unavailable in this browser session.");
+    return null;
+  }
+  if (serialized === null) return null;
+
+  try {
+    const validated = validateProgressSave(JSON.parse(serialized));
+    if (validated) return validated;
+  } catch (error) {
+    console.warn("Saved progress could not be validated.", error);
+  }
+
+  setSaveStatus("Saved progress was invalid and has been ignored.");
+  try {
+    localStorage.removeItem(progressStorageKey);
+  } catch (error) {
+    progressStorageAvailable = false;
+    console.warn("Invalid saved progress could not be removed.", error);
+  }
+  return null;
 }
 
 function loadScoreProfile() {
   const emptyProfile = { totalScore: 0, levels: {}, badges: [] };
   try {
     const saved = JSON.parse(localStorage.getItem("cryogenic-score-profile") || "null");
-    if (!saved || typeof saved !== "object") return emptyProfile;
-
-    const levels = {};
-    if (saved.levels && typeof saved.levels === "object" && !Array.isArray(saved.levels)) {
-      for (const [levelId, record] of Object.entries(saved.levels)) {
-        if (!record || !Number.isFinite(record.bestScore) || record.bestScore < 0) continue;
-        levels[levelId] = {
-          bestScore: Math.round(record.bestScore),
-          bestStars: Math.max(0, Math.min(3, Math.round(record.bestStars || 0))),
-        };
-      }
-    }
-
-    const knownBadges = new Set(achievementDefinitions.map((badge) => badge.id));
-    const badges = Array.isArray(saved.badges)
-      ? [...new Set(saved.badges.filter((badgeId) => knownBadges.has(badgeId)))]
-      : [];
-    const totalScore = Object.values(levels)
-      .reduce((total, record) => total + record.bestScore, 0);
-    return { totalScore, levels, badges };
-  } catch {
+    if (!saved) return emptyProfile;
+    const normalized = normalizeScoreProfile(saved);
+    if (normalized) return normalized;
+    setSaveStatus("Saved score data was invalid and has been ignored.");
+    return emptyProfile;
+  } catch (error) {
+    console.warn("Saved score data could not be read.", error);
+    setSaveStatus("Saved score data could not be read.");
     return emptyProfile;
   }
 }
@@ -3858,6 +4157,160 @@ function saveScoreProfile() {
   } catch {
     // Scores remain available for the current session when browser storage is unavailable.
   }
+}
+
+function createPlayerProgressSnapshot() {
+  if (!levelActive || !activeLevelConfig || !activeScoreRun) return null;
+  return {
+    levelId: activeLevelConfig.id,
+    player: {
+      x: player.x,
+      y: player.y,
+      velocityX: player.velocityX,
+      velocityY: player.velocityY,
+      facing: player.facing,
+      grounded: player.grounded,
+      animationTime: player.animationTime,
+    },
+    cameraX: camera.x,
+    elapsedTime: levelElapsedTime,
+    reboundAngle: reboundGame.angle,
+    storageDoorOpen,
+    puzzle: activePuzzle
+      ? {
+        connections: [...activePuzzle.connections].map(([receiverId, color]) => ({
+          receiverId,
+          color,
+        })),
+        selectedColor: activePuzzle.selectedColor,
+        selectedReceiverId: activePuzzle.selectedReceiverId,
+        timerStarted: activePuzzle.timerStarted,
+        timeRemaining: activePuzzle.timeRemaining,
+      }
+      : null,
+    kilnZones: getActiveKilnZones().map((zone) => ({
+      id: zone.id,
+      current: zone.current,
+      circuitActive: zone.circuitActive,
+      manualCooling: zone.manualCooling,
+      phase: zone.phase,
+      coreCondition: zone.coreCondition,
+    })),
+    scoreRun: {
+      levelId: activeScoreRun.levelId,
+      levelScore: activeScoreRun.levelScore,
+      breakdown: { ...activeScoreRun.breakdown },
+      awarded: [...activeScoreRun.awarded],
+      earnedBadges: [...activeScoreRun.earnedBadges],
+    },
+  };
+}
+
+function restorePlayerProgress(snapshot) {
+  const saved = validatePlayerProgress(snapshot);
+  if (!saved || !activeLevelConfig || saved.levelId !== activeLevelConfig.id) {
+    setSaveStatus("The saved checkpoint was invalid; this level started fresh.");
+    return false;
+  }
+
+  const bounds = canvas.getBoundingClientRect();
+  const worldWidth = getLevelWorldWidth(bounds.width);
+  player.x = Math.min(Math.max(0, saved.player.x), Math.max(0, worldWidth - player.width));
+  player.y = Math.min(Math.max(-player.height * 2, saved.player.y), bounds.height - player.height);
+  player.velocityX = saved.player.velocityX;
+  player.velocityY = saved.player.velocityY;
+  player.facing = saved.player.facing;
+  player.grounded = saved.player.grounded;
+  player.animationTime = saved.player.animationTime;
+  camera.x = Math.min(saved.cameraX, Math.max(0, worldWidth - bounds.width));
+  levelElapsedTime = saved.elapsedTime;
+  reboundGame.angle = saved.reboundAngle;
+  storageDoorOpen = saved.storageDoorOpen;
+  bumperAngleInput.value = String(reboundGame.angle);
+  bumperAngleReadout.textContent = `${reboundGame.angle}°`;
+
+  if (activePuzzle && saved.puzzle) {
+    activePuzzle.connections = new Map(
+      saved.puzzle.connections.map(({ receiverId, color }) => [receiverId, color])
+    );
+    activePuzzle.selectedColor = saved.puzzle.selectedColor;
+    activePuzzle.selectedReceiverId = saved.puzzle.selectedReceiverId;
+    activePuzzle.timerStarted = saved.puzzle.timerStarted;
+    activePuzzle.timeRemaining = saved.puzzle.timeRemaining;
+    activePuzzle.lastTimerDisplay = null;
+  }
+
+  const zonesById = new Map(kilnZones.map((zone) => [zone.id, zone]));
+  for (const savedZone of saved.kilnZones) {
+    const zone = zonesById.get(savedZone.id);
+    zone.current = savedZone.current;
+    zone.circuitActive = savedZone.circuitActive;
+    zone.manualCooling = savedZone.manualCooling;
+    zone.phase = savedZone.phase;
+    zone.coreCondition = savedZone.coreCondition;
+  }
+  activeScoreRun.levelScore = saved.scoreRun.levelScore;
+  activeScoreRun.breakdown = { ...saved.scoreRun.breakdown };
+  activeScoreRun.awarded = new Set(saved.scoreRun.awarded);
+  activeScoreRun.earnedBadges = new Set(saved.scoreRun.earnedBadges);
+  refreshKilnZoneReadouts();
+  if (activePuzzle) {
+    updateFilamentPuzzleDisplay(activePuzzle);
+    if (activePuzzle.timeLimit > 0 && activePuzzle.timerStarted) updatePuzzleTimer(0);
+  }
+  updateHudTelemetry();
+  renderScoreHud();
+  return true;
+}
+
+function saveProgressData() {
+  if (!progressStorageAvailable) return false;
+  const payload = {
+    version: 1,
+    unlockedLevel: highestUnlockedLevel,
+    completedLevels: [...completedLevelIds].sort((a, b) => a - b),
+    totalScore: scoreProfile.totalScore,
+    achievements: [...scoreProfile.badges],
+    scoreProfile: {
+      totalScore: scoreProfile.totalScore,
+      levels: { ...scoreProfile.levels },
+      badges: [...scoreProfile.badges],
+    },
+    playerProgress,
+    continueLevelId,
+  };
+  const validated = validateProgressSave(payload);
+  if (!validated) {
+    console.error("The current game progress did not pass save validation.");
+    setSaveStatus("Progress could not be saved because its data failed validation.");
+    return false;
+  }
+
+  try {
+    localStorage.setItem(progressStorageKey, JSON.stringify(validated));
+    loadedProgress = validated;
+    progressStorageAvailable = true;
+    if (saveStatus.textContent.startsWith("Saved progress was invalid")
+      || saveStatus.textContent.startsWith("Progress could not be saved")) {
+      setSaveStatus("");
+    }
+    updateContinueButton();
+    return true;
+  } catch (error) {
+    progressStorageAvailable = false;
+    console.warn("Game progress could not be saved to browser storage.", error);
+    setSaveStatus("Progress could not be saved. Check browser storage availability.");
+    return false;
+  }
+}
+
+function savePlayerProgress() {
+  if (levelActive && activeLevelConfig) {
+    playerProgress = createPlayerProgressSnapshot();
+    continueLevelId = activeLevelConfig.id;
+    updateContinueButton();
+  }
+  return saveProgressData();
 }
 
 function createScoreRun(config) {
@@ -4018,10 +4471,11 @@ function openLevelSelection() {
   const maximumUnlockedLevel = getMaximumUnlockedLevel();
   const options = levelConfigurations.map((config) => {
     const unlocked = config.id <= maximumUnlockedLevel;
+    const completed = completedLevelIds.has(config.id);
     const lockedClass = unlocked ? "" : " level-option-locked";
     const action = unlocked ? "select-level" : "locked-level";
-    const state = unlocked ? "ENTER" : "LOCKED";
-    const availability = unlocked ? "AVAILABLE" : "CLASSIFIED";
+    const state = !unlocked ? "LOCKED" : completed ? "COMPLETE" : "ENTER";
+    const availability = !unlocked ? "CLASSIFIED" : completed ? "COMPLETED" : "AVAILABLE";
     return `<button class="level-option${lockedClass}" type="button" data-action="${action}" data-level="${config.id}">
       <span class="level-option-number">${String(config.id).padStart(2, "0")}</span>
       <span><strong class="level-option-title">${config.title}</strong><small class="level-option-subtitle">${config.location} // ${availability}</small></span>
@@ -4037,21 +4491,69 @@ function openLevelSelection() {
   );
 }
 
-let highestUnlockedLevel = 1;
-
 function getMaximumUnlockedLevel() {
-  try {
-    const savedLevel = Number(localStorage.getItem("cryogenic-unlocked-level"));
-    if (Number.isInteger(savedLevel)) {
-      highestUnlockedLevel = Math.max(
-        highestUnlockedLevel,
-        Math.min(levelConfigurations.length, savedLevel)
-      );
+  if (!loadedProgress) {
+    try {
+      const savedValue = localStorage.getItem("cryogenic-unlocked-level");
+      if (savedValue !== null) {
+        const savedLevel = Number(savedValue);
+        if (Number.isInteger(savedLevel) && savedLevel >= 1
+          && savedLevel <= levelConfigurations.length) {
+          highestUnlockedLevel = Math.max(highestUnlockedLevel, savedLevel);
+        } else {
+          setSaveStatus("Invalid unlocked-level data was ignored.");
+        }
+      }
+    } catch (error) {
+      console.warn("Unlocked-level progress could not be read.", error);
+      setSaveStatus("Unlocked-level progress is unavailable.");
     }
-  } catch {
-    // Progress remains available for the current session when storage is unavailable.
   }
   return highestUnlockedLevel;
+}
+
+function getLegacyContinueLevel(maximumUnlockedLevel) {
+  try {
+    const savedValue = localStorage.getItem("cryogenic-level");
+    if (savedValue === null) return null;
+    const savedLevel = Number(savedValue);
+    if (!Number.isInteger(savedLevel) || savedLevel < 1
+      || savedLevel > levelConfigurations.length) {
+      setSaveStatus("Invalid continue data was ignored.");
+      return null;
+    }
+    return Math.min(savedLevel, maximumUnlockedLevel);
+  } catch (error) {
+    console.warn("Continue data could not be read.", error);
+    setSaveStatus("Continue data is unavailable.");
+    return null;
+  }
+}
+
+function getContinueLevel() {
+  const maximumUnlockedLevel = getMaximumUnlockedLevel();
+  if (playerProgress) {
+    const snapshot = validatePlayerProgress(playerProgress);
+    if (snapshot && snapshot.levelId <= maximumUnlockedLevel) return snapshot.levelId;
+  }
+  if (loadedProgress) {
+    return continueLevelId && continueLevelId <= maximumUnlockedLevel
+      ? continueLevelId
+      : null;
+  }
+  if (continueLevelId && continueLevelId <= maximumUnlockedLevel) return continueLevelId;
+  return getLegacyContinueLevel(maximumUnlockedLevel);
+}
+
+function updateContinueButton() {
+  const continueButton = document.querySelector("#continue-button");
+  if (!continueButton) return;
+  const canContinue = getContinueLevel() !== null;
+  continueButton.disabled = !canContinue;
+  continueButton.setAttribute("aria-disabled", String(!canContinue));
+  continueButton.title = canContinue
+    ? "Resume your locally saved operation."
+    : "Start a mission to create a continue save.";
 }
 
 function completeActiveLevel() {
@@ -4070,6 +4572,7 @@ function completeActiveLevel() {
   evaluateAchievements(completedLevel, efficiencyBonus);
   const stars = getStarRating(activeScoreRun.levelScore, getPossibleLevelScore(completedLevel));
   const scoreRecord = saveCompletedScore(completedLevel, stars);
+  completedLevelIds.add(completedLevel.id);
   levelActive = false;
   gameAudio.playLevelComplete();
   gameAudio.stopMusic();
@@ -4079,6 +4582,8 @@ function completeActiveLevel() {
   if (nextLevelId <= levelConfigurations.length) {
     highestUnlockedLevel = Math.max(highestUnlockedLevel, nextLevelId);
   }
+  playerProgress = null;
+  continueLevelId = nextLevelId <= levelConfigurations.length ? nextLevelId : null;
   try {
     localStorage.setItem("cryogenic-unlocked-level", String(highestUnlockedLevel));
     if (nextLevelId <= levelConfigurations.length) {
@@ -4087,6 +4592,7 @@ function completeActiveLevel() {
   } catch {
     // Level completion and unlocking still work for this session without storage.
   }
+  saveProgressData();
 
   const nextLevel = levelConfigurations.find((config) => config.id === nextLevelId);
   const actions = nextLevel
@@ -4193,10 +4699,83 @@ function openSettings() {
       </button>
       <p class="fullscreen-status" data-fullscreen-status role="status">Fullscreen is off.</p>
     </section>
+    <section class="reset-progress-settings" aria-label="Reset game progress">
+      <h3 class="settings-section-title">LOCAL PROGRESS</h3>
+      <p>Reset unlocked levels, completed levels, scores, achievements, and the current checkpoint. Settings are kept.</p>
+      <button class="audio-mute-button" type="button" data-action="reset-progress">Reset Progress</button>
+    </section>
     <p class="dialog-note">Preferences are saved in this browser.</p>`
   );
   updateAudioControls();
   updateFullscreenControls();
+}
+
+function confirmProgressReset() {
+  openDialog(
+    "Reset Saved Progress?",
+    "CONFIRM // LOCAL SAVE DATA",
+    `<p>This permanently resets unlocked levels, completed levels, scores, achievements, and the current checkpoint. Your audio and display settings will be kept.</p>
+    <div class="level-complete-actions">
+      <button class="menu-action menu-action-primary" type="button" data-action="confirm-reset-progress">
+        <span class="action-index">!</span>
+        <span class="action-label">Reset All Progress</span>
+        <span class="action-arrow" aria-hidden="true">&#8594;</span>
+      </button>
+      <button class="menu-action" type="button" data-action="close-panel">
+        <span class="action-index">CV</span>
+        <span class="action-label">Keep My Progress</span>
+        <span class="action-arrow" aria-hidden="true">&#8594;</span>
+      </button>
+    </div>`
+  );
+  dialogContent.querySelector('[data-action="confirm-reset-progress"]').focus();
+}
+
+function resetGameProgress() {
+  const keys = [
+    progressStorageKey,
+    "cryogenic-score-profile",
+    "cryogenic-level",
+    "cryogenic-unlocked-level",
+  ];
+  let storageError = false;
+  for (const key of keys) {
+    try {
+      localStorage.removeItem(key);
+    } catch (error) {
+      storageError = true;
+      console.warn(`Saved progress key "${key}" could not be removed.`, error);
+    }
+  }
+
+  progressStorageAvailable = !storageError;
+  loadedProgress = null;
+  highestUnlockedLevel = 1;
+  completedLevelIds.clear();
+  playerProgress = null;
+  continueLevelId = null;
+  progressAutosaveElapsed = 0;
+  scoreProfile.totalScore = 0;
+  scoreProfile.levels = {};
+  scoreProfile.badges = [];
+  levelActive = false;
+  gamePaused = false;
+  activePuzzle = null;
+  activeLevelConfig = null;
+  activeScoreRun = null;
+  storageDoorOpen = false;
+  gameAudio.setPaused(false);
+  gameAudio.stopMusic();
+  pressedKeys.clear();
+  energyProjectileSystem.reset();
+  resetKilnZones();
+  resetPlayer();
+  renderScoreHud();
+  returnToMenu();
+  updateContinueButton();
+  setSaveStatus(storageError
+    ? "Progress reset for this session, but browser storage could not be fully cleared."
+    : "Progress reset. Audio and display settings were kept.");
 }
 
 function openHelp() {
@@ -4210,7 +4789,7 @@ function openHelp() {
       <li>Press <strong>E</strong> near a lit object to use pyrometer panels, receivers, kiln switches, core monitors, and storage doors.</li>
       <li>Use the <strong>Pause</strong> control or <strong>Escape</strong> to pause and resume an operation.</li>
       <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
-      <li><strong>Continue</strong> returns to your latest locally saved level.</li>
+      <li><strong>Continue Game</strong> restores your latest local checkpoint, puzzle, kiln, and score progress.</li>
       <li>Adjust sound effects, music, display, and keyboard reference from <strong>Settings</strong>; mute audio from the in-game HUD.</li>
     </ol>
     <p class="dialog-note">Each operation introduces a new mechanic: color matching, manual rebound aiming, kiln and core regulation, then frost hazards. Every filament must rebound before it can activate a matching receiver.</p>`
@@ -4229,7 +4808,7 @@ function openMissionIntro() {
   missionView.querySelector('[data-action="start-mission"]').focus({ preventScroll: true });
 }
 
-function startLevel(level, isContinue = false) {
+function startLevel(level, isContinue = false, resumeSnapshot = null) {
   const config = levelConfigurations.find((item) => item.id === level);
   if (!config || config.id > getMaximumUnlockedLevel()) return;
 
@@ -4243,6 +4822,9 @@ function startLevel(level, isContinue = false) {
   gamePaused = false;
   gameAudio.setPaused(false);
   updatePauseControls();
+  continueLevelId = level;
+  playerProgress = null;
+  progressAutosaveElapsed = 0;
   storageDoorOpen = false;
   activeLevelConfig = config;
   activeScoreRun = createScoreRun(config);
@@ -4289,6 +4871,7 @@ function startLevel(level, isContinue = false) {
   exitView.hidden = true;
   levelView.hidden = false;
   resetKilnZones();
+  if (resumeSnapshot) restorePlayerProgress(resumeSnapshot);
   updateHudTelemetry();
   if (activePuzzle) updateFilamentPuzzleDisplay(activePuzzle);
   resizeReboundCanvas();
@@ -4296,21 +4879,26 @@ function startLevel(level, isContinue = false) {
   levelStatus.textContent = isContinue
     ? `Saved session restored. Level ${String(config.id).padStart(2, "0")}: ${config.title}.`
     : `Level ${String(config.id).padStart(2, "0")} started: ${config.title}.`;
+  savePlayerProgress();
   canvas.focus({ preventScroll: true });
   if (!motionEnabled) requestAnimationFrame(animate);
 }
 
 function continueGame() {
-  let savedLevel = 1;
-  try {
-    savedLevel = Number(localStorage.getItem("cryogenic-level")) || 1;
-  } catch {
-    savedLevel = 1;
+  const savedLevel = getContinueLevel();
+  if (savedLevel === null) {
+    setSaveStatus("No valid saved operation is available to continue.");
+    return;
   }
-  startLevel(Math.min(savedLevel, getMaximumUnlockedLevel()), true);
+  const snapshot = playerProgress ? validatePlayerProgress(playerProgress) : null;
+  if (playerProgress && !snapshot) {
+    setSaveStatus("The saved checkpoint was invalid; continuing from the start of this level.");
+  }
+  startLevel(savedLevel, true, snapshot);
 }
 
 function returnToMenu() {
+  if (levelActive) savePlayerProgress();
   gameDialog.close();
   levelActive = false;
   gamePaused = false;
@@ -4343,6 +4931,12 @@ function handleMenuAction(actionButton) {
       break;
     case "settings":
       openSettings();
+      break;
+    case "reset-progress":
+      confirmProgressReset();
+      break;
+    case "confirm-reset-progress":
+      resetGameProgress();
       break;
     case "help":
       openHelp();
@@ -4412,6 +5006,10 @@ bumperAngleInput.addEventListener("input", () => {
   setReboundAimStatus();
 });
 
+bumperAngleInput.addEventListener("change", () => {
+  if (levelActive && !gamePaused) savePlayerProgress();
+});
+
 launchProjectileButton.addEventListener("click", () => {
   if (!levelActive || gamePaused || !activePuzzle || energyProjectileSystem.hasActiveProjectiles
     || !activePuzzle.selectedColor
@@ -4431,6 +5029,7 @@ launchProjectileButton.addEventListener("click", () => {
   filamentFeedback.textContent = "Energy projectile launched. Receiver interlocks require a bumper rebound.";
   updateFilamentPuzzleDisplay(activePuzzle);
   updateReboundControls();
+  savePlayerProgress();
 });
 
 document.addEventListener("input", (event) => {
@@ -4463,6 +5062,12 @@ gameDialog.addEventListener("close", updatePauseControls);
 window.addEventListener("keydown", handlePlayerKeyDown);
 window.addEventListener("keyup", handlePlayerKeyUp);
 window.addEventListener("blur", () => pressedKeys.clear());
+window.addEventListener("beforeunload", () => {
+  if (levelActive) savePlayerProgress();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && levelActive) savePlayerProgress();
+});
 document.addEventListener("fullscreenchange", () => updateFullscreenControls());
 document.addEventListener("fullscreenerror", () => {
   updateFullscreenControls("Fullscreen request was denied by the browser.");
@@ -4471,4 +5076,5 @@ window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 applySettings();
 updateFullscreenControls();
+updateContinueButton();
 if (motionEnabled) requestAnimationFrame(animate);
