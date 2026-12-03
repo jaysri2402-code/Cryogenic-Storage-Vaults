@@ -17,10 +17,17 @@ const pyrometerReceivers = document.querySelector("#pyrometer-receivers");
 const puzzleConnections = document.querySelector("#puzzle-connections");
 const filamentFeedback = document.querySelector("#filament-feedback");
 const levelStatus = document.querySelector("#level-status");
+const levelSector = document.querySelector("#level-sector");
+const levelKicker = document.querySelector("#level-kicker");
+const levelTitle = document.querySelector("#level-title");
+const levelObjective = document.querySelector("#level-objective");
+const levelFooterSector = document.querySelector("#level-footer-sector");
 const frostHazardStatus = document.querySelector("#frost-hazard-status");
 const interactionPrompt = document.querySelector("#interaction-prompt");
 const interactionFeedback = document.querySelector("#interaction-feedback");
 const filamentPuzzlePanel = document.querySelector(".filament-puzzle");
+const kilnBank = document.querySelector(".kiln-bank");
+const bumperControl = document.querySelector(".bumper-control");
 const environmentStatus = document.querySelector(".level-footer span:last-child strong");
 const kilnZonesContainer = document.querySelector("#kiln-zones");
 const kilnBankStatus = document.querySelector("#kiln-bank-status");
@@ -42,6 +49,8 @@ let interactionPromptText = "";
 let interactionFeedbackTimer = null;
 let storageDoorOpen = false;
 let activePuzzle = null;
+let activeLevelConfig = null;
+const levelConfigurations = window.CRYOGENIC_LEVELS;
 const interactionHighlightTimers = new Map();
 const camera = { x: 0 };
 const pressedKeys = new Set();
@@ -68,15 +77,6 @@ const physicsConfig = {
   maximumHorizontalSpeed: 300,
   gravity: 1400,
   jumpSpeed: 640,
-};
-const frostHazardConfig = {
-  firstWalkwayIndex: 2,
-  walkwayInterval: 4,
-  cycleDuration: 16,
-  phaseOffset: 1.25,
-  warningStart: 8,
-  unstableStart: 12,
-  reformingStart: 14.5,
 };
 const filamentColors = {
   red: { label: "RED", hex: "#ff5b63", glow: "rgba(255, 91, 99, 0.72)" },
@@ -308,20 +308,6 @@ class EnergyProjectileSystem {
 
 const energyProjectileSystem = new EnergyProjectileSystem();
 
-const filamentPuzzleLevels = {
-  1: {
-    title: "Frost-Valve Array",
-    instructions: "Use E at a receiver to select it and its matching filament, then guide the shot through a bumper rebound. E also opens panels and kiln/core controls.",
-    filaments: ["red", "blue", "green", "yellow"],
-    receivers: [
-      { id: "receiver-01", label: "RECEIVER 01", color: "green" },
-      { id: "receiver-02", label: "RECEIVER 02", color: "yellow" },
-      { id: "receiver-03", label: "RECEIVER 03", color: "red" },
-      { id: "receiver-04", label: "RECEIVER 04", color: "blue" },
-    ],
-  },
-};
-
 function createFilamentPuzzle(config) {
   const filamentSet = new Set(config.filaments);
   const receiverSet = new Set(config.receivers.map((receiver) => receiver.color));
@@ -496,8 +482,17 @@ function createKilnZoneCard(zone) {
 }
 
 function renderKilnZones() {
-  kilnZonesContainer.replaceChildren(...kilnZones.map(createKilnZoneCard));
+  const activeZoneIds = new Set(activeLevelConfig ? activeLevelConfig.kilnReceiverIds : []);
+  const visibleZones = kilnZones.filter((zone) => activeZoneIds.has(zone.receiverId));
+  for (const zone of kilnZones) zone.elements = null;
+  kilnZonesContainer.replaceChildren(...visibleZones.map(createKilnZoneCard));
   refreshKilnZoneReadouts();
+}
+
+function getActiveKilnZones() {
+  if (!activeLevelConfig || !activeLevelConfig.features.kilns) return [];
+  const activeReceiverIds = new Set(activeLevelConfig.kilnReceiverIds);
+  return kilnZones.filter((zone) => activeReceiverIds.has(zone.receiverId));
 }
 
 function refreshKilnZoneReadouts() {
@@ -596,13 +591,24 @@ function refreshKilnZoneReadouts() {
     }
   }
 
-  kilnZoneProgress.textContent = `${regulatedCount} / ${kilnZones.length} REGULATED`;
+  const zoneCount = getActiveKilnZones().length;
+  const minimumCoreCondition = activeLevelConfig.minimumCoreCondition || 0;
+  const recoveringCoreCount = getActiveKilnZones()
+    .filter((zone) => zone.coreCondition < minimumCoreCondition).length;
+  const waitingForCoreRecovery = minimumCoreCondition > 0
+    && regulatedCount === zoneCount
+    && recoveringCoreCount > 0;
+  kilnZoneProgress.textContent = `${regulatedCount} / ${zoneCount} REGULATED`;
   kilnBankStatus.textContent = activeCount === 0
     ? "NO FILAMENT CIRCUITS ACTIVE // KILNS AT CRYO STANDBY."
-    : `${regulatedCount} / ${kilnZones.length} ZONES REGULATED // ${activeCount} CIRCUIT${activeCount === 1 ? "" : "S"} ACTIVE${overheatingCount ? ` // ${overheatingCount} OVERHEATING` : ""}.`;
+    : waitingForCoreRecovery
+      ? `${zoneCount} KILNS REGULATED // ${recoveringCoreCount} CORE${recoveringCoreCount === 1 ? "" : "S"} RECOVERING TO SAFE CONDITION.`
+      : `${regulatedCount} / ${zoneCount} ZONES REGULATED // ${activeCount} CIRCUIT${activeCount === 1 ? "" : "S"} ACTIVE${overheatingCount ? ` // ${overheatingCount} OVERHEATING` : ""}.`;
   environmentStatus.textContent = activeCount === 0
     ? "STANDBY"
-    : regulatedCount === kilnZones.length
+    : waitingForCoreRecovery
+      ? "CORE RECOVERY"
+      : zoneCount > 0 && regulatedCount === zoneCount
       ? "ONLINE"
       : overheatingCount
         ? "COOLING"
@@ -622,7 +628,7 @@ function resetKilnZones() {
 }
 
 function activateKilnZone(receiverId) {
-  const zone = kilnZones.find((item) => item.receiverId === receiverId);
+  const zone = getActiveKilnZones().find((item) => item.receiverId === receiverId);
   if (!zone || zone.circuitActive) return;
   zone.circuitActive = true;
   zone.phase = "heating";
@@ -631,7 +637,7 @@ function activateKilnZone(receiverId) {
 
 function updateKilnZones(delta) {
   const step = Math.max(0, Math.min(delta, 0.04));
-  for (const zone of kilnZones) {
+  for (const zone of getActiveKilnZones()) {
     if (!zone.circuitActive) {
       zone.current = approach(zone.current, kilnAmbientTemperature, 14 * step);
     } else if (zone.manualCooling) {
@@ -859,6 +865,20 @@ function selectFilament(color) {
   }
 }
 
+function getAutomaticBumperAngle(receiverId) {
+  const receiverIndex = activePuzzle.config.receivers.findIndex(
+    (receiver) => receiver.id === receiverId
+  );
+  const bounds = reboundCanvas.getBoundingClientRect();
+  const receiverRows = [0.23, 0.41, 0.59, 0.77];
+  if (receiverIndex < 0 || !bounds.width || !bounds.height) return 0;
+  const targetY = bounds.height * receiverRows[receiverIndex];
+  const targetX = bounds.width * 0.91;
+  const bumperX = bounds.width * 0.47;
+  return Math.atan2(targetY - bounds.height * 0.5, targetX - bumperX)
+    * 90 / Math.PI;
+}
+
 function routeFilament(receiverId) {
   if (!activePuzzle || energyProjectileSystem.hasActiveProjectiles) return;
   const receiver = activePuzzle.config.receivers.find((item) => item.id === receiverId);
@@ -870,13 +890,19 @@ function routeFilament(receiverId) {
   }
 
   activePuzzle.selectedReceiverId = receiverId;
+  if (!activeLevelConfig.features.manualBumper) {
+    reboundGame.angle = getAutomaticBumperAngle(receiverId);
+    bumperAngleReadout.textContent = `${reboundGame.angle.toFixed(1)}°`;
+  }
   updateFilamentPuzzleDisplay(activePuzzle);
   updateReboundControls();
   const definition = filamentColors[receiver.color];
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = `AIM THE ${filamentColors[activePuzzle.selectedColor].label} FILAMENT AT ${definition.label} RECEIVER.`;
   filamentFeedback.dataset.state = "idle";
-  filamentFeedback.textContent = `${receiver.label} selected. Rotate the bumper until the trajectory preview locks on.`;
+  filamentFeedback.textContent = activeLevelConfig.features.manualBumper
+    ? `${receiver.label} selected. Rotate the bumper until the trajectory preview locks on.`
+    : `${receiver.label} selected. The bumper is auto-aimed for this color test.`;
   setReboundAimStatus();
 }
 
@@ -927,7 +953,7 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
   if (completed === total) {
     filamentFeedback.dataset.state = "success";
     filamentFeedback.textContent = "MATCH CONFIRMED // PYROMETER ARRAY ONLINE";
-    reboundStatus.textContent = "ALL FOUR RECEIVERS ONLINE // REBOUND ARRAY RESTORED.";
+    reboundStatus.textContent = `ALL ${total} RECEIVERS ONLINE // REBOUND ARRAY RESTORED.`;
     levelStatus.textContent = `All ${total} filament circuits are active.`;
   } else {
     filamentFeedback.dataset.state = "success";
@@ -936,6 +962,9 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
     levelStatus.textContent = `${completed} of ${total} filament circuits active.`;
   }
   updateReboundControls();
+  if (completed === total && activeLevelConfig.goal === "connect-filaments") {
+    completeActiveLevel();
+  }
 }
 
 function handleFilamentPuzzleClick(event) {
@@ -1895,12 +1924,12 @@ function drawIceParticles(ctx, width, height, timestamp) {
 }
 
 function getLevelWorldWidth(viewportWidth) {
-  return viewportWidth * 4;
+  return viewportWidth * (activeLevelConfig ? activeLevelConfig.worldWidth : 4);
 }
 
 function getFrostHazardState(walkwayIndex) {
-  const hazardOffset = walkwayIndex - frostHazardConfig.firstWalkwayIndex;
-  if (hazardOffset < 0 || hazardOffset % frostHazardConfig.walkwayInterval !== 0) {
+  const hazardConfig = activeLevelConfig && activeLevelConfig.hazards;
+  if (!hazardConfig) {
     return {
       isHazard: false,
       hazardState: "safe",
@@ -1909,28 +1938,38 @@ function getFrostHazardState(walkwayIndex) {
     };
   }
 
-  const hazardSlot = hazardOffset / frostHazardConfig.walkwayInterval;
-  const cycleTime = (levelElapsedTime + hazardSlot * frostHazardConfig.phaseOffset)
-    % frostHazardConfig.cycleDuration;
+  const hazardOffset = walkwayIndex - hazardConfig.firstWalkwayIndex;
+  if (hazardOffset < 0 || hazardOffset % hazardConfig.walkwayInterval !== 0) {
+    return {
+      isHazard: false,
+      hazardState: "safe",
+      hazardProgress: 0,
+      hazardSecondsRemaining: 0,
+    };
+  }
+
+  const hazardSlot = hazardOffset / hazardConfig.walkwayInterval;
+  const cycleTime = (levelElapsedTime + hazardSlot * hazardConfig.phaseOffset)
+    % hazardConfig.cycleDuration;
   let hazardState = "stable";
   let hazardProgress = 0;
-  let hazardSecondsRemaining = frostHazardConfig.warningStart - cycleTime;
+  let hazardSecondsRemaining = hazardConfig.warningStart - cycleTime;
 
-  if (cycleTime >= frostHazardConfig.reformingStart) {
+  if (cycleTime >= hazardConfig.reformingStart) {
     hazardState = "reforming";
-    hazardProgress = (cycleTime - frostHazardConfig.reformingStart)
-      / (frostHazardConfig.cycleDuration - frostHazardConfig.reformingStart);
-    hazardSecondsRemaining = frostHazardConfig.cycleDuration - cycleTime;
-  } else if (cycleTime >= frostHazardConfig.unstableStart) {
+    hazardProgress = (cycleTime - hazardConfig.reformingStart)
+      / (hazardConfig.cycleDuration - hazardConfig.reformingStart);
+    hazardSecondsRemaining = hazardConfig.cycleDuration - cycleTime;
+  } else if (cycleTime >= hazardConfig.unstableStart) {
     hazardState = "unstable";
-    hazardProgress = (cycleTime - frostHazardConfig.unstableStart)
-      / (frostHazardConfig.reformingStart - frostHazardConfig.unstableStart);
-    hazardSecondsRemaining = frostHazardConfig.reformingStart - cycleTime;
-  } else if (cycleTime >= frostHazardConfig.warningStart) {
+    hazardProgress = (cycleTime - hazardConfig.unstableStart)
+      / (hazardConfig.reformingStart - hazardConfig.unstableStart);
+    hazardSecondsRemaining = hazardConfig.reformingStart - cycleTime;
+  } else if (cycleTime >= hazardConfig.warningStart) {
     hazardState = "warning";
-    hazardProgress = (cycleTime - frostHazardConfig.warningStart)
-      / (frostHazardConfig.unstableStart - frostHazardConfig.warningStart);
-    hazardSecondsRemaining = frostHazardConfig.unstableStart - cycleTime;
+    hazardProgress = (cycleTime - hazardConfig.warningStart)
+      / (hazardConfig.unstableStart - hazardConfig.warningStart);
+    hazardSecondsRemaining = hazardConfig.unstableStart - cycleTime;
   }
 
   return {
@@ -2100,19 +2139,19 @@ function drawPlatformCracks(ctx, walkway, progress, color) {
 function getWorldInteractables(width, height, worldWidth) {
   const floorY = height - 28;
   const interactionY = floorY - 38;
-  const objects = [{
-    id: "pyrometer-panel",
-    type: "pyrometer-panel",
-    label: "PYROMETER CONTROL PANEL",
-    marker: "PYROMETER",
-    x: width * 0.54,
-    y: interactionY,
-    color: "#65dff0",
-  }];
+  const objects = [];
 
   if (activePuzzle) {
+    objects.push({
+      id: "pyrometer-panel",
+      type: "pyrometer-panel",
+      label: "PYROMETER CONTROL PANEL",
+      marker: "PYROMETER",
+      x: width * 0.54,
+      y: interactionY,
+      color: "#65dff0",
+    });
     activePuzzle.config.receivers.forEach((receiver, index) => {
-      const zone = kilnZones.find((item) => item.receiverId === receiver.id);
       const baseX = width * (0.96 + index * 0.68);
       const definition = filamentColors[receiver.color];
       objects.push({
@@ -2125,40 +2164,45 @@ function getWorldInteractables(width, height, worldWidth) {
         y: interactionY,
         color: definition.hex,
       });
-      objects.push({
-        id: `${receiver.id}-kiln-switch`,
-        type: "kiln-switch",
-        label: `${zone.label} COOLING SWITCH`,
-        marker: zone.label,
-        zone,
-        x: baseX + width * 0.2,
-        y: interactionY,
-        color: zone.manualCooling ? "#78e7ae" : "#ffd15c",
-      });
-      objects.push({
-        id: `${receiver.id}-core-monitor`,
-        type: "core-monitor",
-        label: `${zone.label} ENERGY CORE MONITOR`,
-        marker: `CORE ${index + 1}`,
-        zone,
-        x: baseX + width * 0.4,
-        y: interactionY,
-        color: "#7dd9f5",
-      });
+      if (activeLevelConfig.features.kilns) {
+        const zone = kilnZones.find((item) => item.receiverId === receiver.id);
+        objects.push({
+          id: `${receiver.id}-kiln-switch`,
+          type: "kiln-switch",
+          label: `${zone.label} COOLING SWITCH`,
+          marker: zone.label,
+          zone,
+          x: baseX + width * 0.2,
+          y: interactionY,
+          color: zone.manualCooling ? "#78e7ae" : "#ffd15c",
+        });
+        objects.push({
+          id: `${receiver.id}-core-monitor`,
+          type: "core-monitor",
+          label: `${zone.label} ENERGY CORE MONITOR`,
+          marker: `CORE ${index + 1}`,
+          zone,
+          x: baseX + width * 0.4,
+          y: interactionY,
+          color: "#7dd9f5",
+        });
+      }
     });
   }
 
-  objects.push({
-    id: "cryogenic-storage-door",
-    type: "storage-door",
-    label: "CRYOGENIC STORAGE DOOR",
-    marker: storageDoorOpen ? "DOOR OPEN" : "STORAGE DOOR",
-    x: worldWidth - width * 0.16,
-    y: floorY - 52,
-    width: 64,
-    height: floorY,
-    color: storageDoorOpen ? "#78e7ae" : "#ffbd69",
-  });
+  if (activeLevelConfig.goal === "reach-door" || activeLevelConfig.goal === "open-vault") {
+    objects.push({
+      id: "cryogenic-storage-door",
+      type: "storage-door",
+      label: "CRYOGENIC STORAGE DOOR",
+      marker: storageDoorOpen ? "DOOR OPEN" : "STORAGE DOOR",
+      x: worldWidth - width * 0.16,
+      y: floorY - 52,
+      width: 64,
+      height: floorY,
+      color: storageDoorOpen ? "#78e7ae" : "#ffbd69",
+    });
+  }
   return objects;
 }
 
@@ -2388,6 +2432,12 @@ function resetPlayer() {
   player.animationTime = 0;
   levelElapsedTime = 0;
   camera.x = 0;
+  clearInteractionHud();
+  frostHazardStatusText = "";
+  frostHazardStatus.dataset.state = "safe";
+}
+
+function clearInteractionHud() {
   nearbyInteractable = null;
   interactionPromptText = "";
   interactionPrompt.textContent = "";
@@ -2398,8 +2448,6 @@ function resetPlayer() {
   interactionFeedback.textContent = "";
   interactionFeedback.dataset.visible = "false";
   interactionFeedback.setAttribute("aria-hidden", "true");
-  frostHazardStatusText = "";
-  frostHazardStatus.dataset.state = "safe";
 }
 
 function updateCamera(width, delta) {
@@ -2539,11 +2587,13 @@ function updateFrostHazardFeedback(walkways, viewportWidth) {
 }
 
 function areAllZonesRegulated() {
-  return kilnZones.every((zone) => (
+  const minimumCoreCondition = activeLevelConfig.minimumCoreCondition || 0;
+  return getActiveKilnZones().every((zone) => (
     zone.circuitActive
       && zone.phase === "regulated"
       && zone.current >= zone.required - 6
       && zone.current <= zone.required + 6
+      && zone.coreCondition >= minimumCoreCondition
   ));
 }
 
@@ -2566,9 +2616,10 @@ function getInteractionPromptText(object) {
     return `E  //  VIEW ${object.zone.label} CORE // ${Math.round(object.zone.coreCondition)}% CONDITION`;
   }
   if (storageDoorOpen) return "E  //  CLOSE CRYOGENIC STORAGE DOOR";
+  if (activeLevelConfig.goal === "reach-door") return "E  //  OPEN ENTRY DOOR";
   return areAllZonesRegulated()
     ? "E  //  OPEN CRYOGENIC STORAGE DOOR"
-    : "E  //  STORAGE DOOR SEALED // STABILIZE ALL FOUR CORES";
+    : "E  //  STORAGE DOOR SEALED // STABILIZE EVERY KILN AND CORE";
 }
 
 function updateNearbyInteractable(width, height, worldWidth) {
@@ -2698,15 +2749,22 @@ function inspectEnergyCore(zone) {
 }
 
 function interactWithStorageDoor() {
-  if (!storageDoorOpen && !areAllZonesRegulated()) {
-    showInteractionFeedback("STORAGE DOOR SEALED // ACTIVATE ALL RECEIVERS AND STABILIZE ALL FOUR CORES.", "warning");
+  if (activeLevelConfig.goal === "open-vault"
+    && !storageDoorOpen
+    && !areAllZonesRegulated()) {
+    showInteractionFeedback("STORAGE DOOR SEALED // ACTIVATE ALL RECEIVERS AND STABILIZE EVERY KILN.", "warning");
     return;
   }
   storageDoorOpen = !storageDoorOpen;
   showInteractionFeedback(
-    storageDoorOpen ? "CRYOGENIC STORAGE DOOR OPEN // VAULT ACCESS GRANTED." : "CRYOGENIC STORAGE DOOR SEALED.",
+    storageDoorOpen
+      ? activeLevelConfig.goal === "reach-door"
+        ? "ENTRY DOOR OPEN // CHAMBER EXIT REACHED."
+        : "CRYOGENIC STORAGE DOOR OPEN // VAULT ACCESS GRANTED."
+      : "CRYOGENIC STORAGE DOOR SEALED.",
     storageDoorOpen ? "success" : "info"
   );
+  if (storageDoorOpen) completeActiveLevel();
 }
 
 function interactWithNearbyObject() {
@@ -2803,6 +2861,9 @@ function animate(timestamp) {
     updateEnergyProjectiles(delta);
     updateKilnZones(delta);
     drawReboundPuzzle();
+    if (activeLevelConfig.goal === "regulate-kilns" && areAllZonesRegulated()) {
+      completeActiveLevel();
+    }
   }
   drawVaultScene(context, bounds.width, bounds.height, motionEnabled ? timestamp : 0);
   requestAnimationFrame(animate);
@@ -2853,22 +2914,88 @@ function openDialog(title, kicker, content) {
 }
 
 function openLevelSelection() {
+  const maximumUnlockedLevel = getMaximumUnlockedLevel();
+  const options = levelConfigurations.map((config) => {
+    const unlocked = config.id <= maximumUnlockedLevel;
+    const lockedClass = unlocked ? "" : " level-option-locked";
+    const action = unlocked ? "select-level" : "locked-level";
+    const state = unlocked ? "ENTER" : "LOCKED";
+    const availability = unlocked ? "AVAILABLE" : "CLASSIFIED";
+    return `<button class="level-option${lockedClass}" type="button" data-action="${action}" data-level="${config.id}">
+      <span class="level-option-number">${String(config.id).padStart(2, "0")}</span>
+      <span><strong class="level-option-title">${config.title}</strong><small class="level-option-subtitle">${config.location} // ${availability}</small></span>
+      <span class="level-option-state">${state}</span>
+    </button>`;
+  }).join("");
   openDialog(
-    "Select a Sector",
-    "FACILITY MAP",
-    `<div class="level-list">
-      <button class="level-option" type="button" data-action="select-level" data-level="1">
-        <span class="level-option-number">01</span>
-        <span><strong class="level-option-title">Cryo Bay A</strong><small class="level-option-subtitle">NORTH WING // AVAILABLE</small></span>
-        <span class="level-option-state">ENTER</span>
-      </button>
-      <button class="level-option level-option-locked" type="button" data-action="locked-level">
-        <span class="level-option-number">02</span>
-        <span><strong class="level-option-title">Deep Freeze</strong><small class="level-option-subtitle">LOWER VAULT // CLASSIFIED</small></span>
-        <span class="level-option-state">LOCKED</span>
-      </button>
-    </div>
+    "Select a Level",
+    "FACILITY MAP // FIVE OPERATIONS",
+    `<div class="level-list">${options}</div>
+    <p class="dialog-note">Complete each operation to unlock the next. Your highest unlocked level is saved on this device.</p>
     <p id="locked-message" class="locked-message" role="status"></p>`
+  );
+}
+
+let highestUnlockedLevel = 1;
+
+function getMaximumUnlockedLevel() {
+  try {
+    const savedLevel = Number(localStorage.getItem("cryogenic-unlocked-level"));
+    if (Number.isInteger(savedLevel)) {
+      highestUnlockedLevel = Math.max(
+        highestUnlockedLevel,
+        Math.min(levelConfigurations.length, savedLevel)
+      );
+    }
+  } catch {
+    // Progress remains available for the current session when storage is unavailable.
+  }
+  return highestUnlockedLevel;
+}
+
+function completeActiveLevel() {
+  if (!levelActive || !activeLevelConfig) return;
+  const completedLevel = activeLevelConfig;
+  const nextLevelId = completedLevel.id + 1;
+  levelActive = false;
+  pressedKeys.clear();
+  clearInteractionHud();
+  if (nextLevelId <= levelConfigurations.length) {
+    highestUnlockedLevel = Math.max(highestUnlockedLevel, nextLevelId);
+  }
+  try {
+    localStorage.setItem("cryogenic-unlocked-level", String(highestUnlockedLevel));
+    if (nextLevelId <= levelConfigurations.length) {
+      localStorage.setItem("cryogenic-level", String(nextLevelId));
+    }
+  } catch {
+    // Level completion and unlocking still work for this session without storage.
+  }
+
+  const nextLevel = levelConfigurations.find((config) => config.id === nextLevelId);
+  const actions = nextLevel
+    ? `<button class="menu-action menu-action-primary" type="button" data-action="select-level" data-level="${nextLevel.id}">
+        <span class="action-index">${String(nextLevel.id).padStart(2, "0")}</span>
+        <span class="action-label">Continue to ${nextLevel.title}</span>
+        <span class="action-arrow" aria-hidden="true">&#8594;</span>
+      </button>`
+    : `<button class="menu-action menu-action-primary" type="button" data-action="menu">
+        <span class="action-index">CV</span>
+        <span class="action-label">Return to Main Menu</span>
+        <span class="action-arrow" aria-hidden="true">&#8594;</span>
+      </button>`;
+  openDialog(
+    nextLevel ? `${completedLevel.title} Complete` : "Vault Stabilized",
+    `LEVEL ${String(completedLevel.id).padStart(2, "0")} // OPERATION COMPLETE`,
+    `<p>${completedLevel.objective}</p>
+    <p class="dialog-note">${nextLevel ? `${nextLevel.title} is now unlocked.` : "All five operations are complete. Facility 09 is stable."}</p>
+    <div class="level-complete-actions">${actions}
+      <button class="menu-action" type="button" data-action="select-level" data-level="${completedLevel.id}">
+        <span class="action-index">${String(completedLevel.id).padStart(2, "0")}</span>
+        <span class="action-label">Replay Level</span>
+        <span class="action-arrow" aria-hidden="true">&#8634;</span>
+      </button>
+    </div>`
   );
 }
 
@@ -2896,20 +3023,21 @@ function openHelp() {
     "FIELD BRIEFING",
     `<ol class="help-list">
       <li>Select <strong>Play Game</strong> to read the recovered briefing.</li>
-      <li>Press <strong>Start Mission</strong> to enter Cryo Bay A.</li>
+      <li>Press <strong>Start Mission</strong> to enter the Frozen Entry Chamber.</li>
       <li>Move with <strong>A/D</strong> or the arrow keys; jump with <strong>Space</strong>, <strong>W</strong>, or Up.</li>
       <li>Press <strong>E</strong> near a lit object to use pyrometer panels, receivers, kiln switches, core monitors, and storage doors.</li>
       <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
       <li><strong>Continue</strong> returns to your latest locally saved level.</li>
       <li>Adjust motion and contrast from <strong>Settings</strong>.</li>
     </ol>
-    <p class="dialog-note">Select each filament and its matching receiver, rotate the bumper until the trajectory preview locks, then launch. Every receiver requires an indirect rebound; the kiln switch can enable manual cooling, and the storage door unlocks when all four zones are regulated.</p>`
+    <p class="dialog-note">Each operation introduces a new mechanic: color matching, manual rebound aiming, kiln and core regulation, then frost hazards. Every filament must rebound before it can activate a matching receiver.</p>`
   );
 }
 
 function openMissionIntro() {
   levelActive = false;
   pressedKeys.clear();
+  clearInteractionHud();
   gameApp.classList.remove("is-playing");
   mainMenu.hidden = true;
   levelView.hidden = true;
@@ -2919,8 +3047,8 @@ function openMissionIntro() {
 }
 
 function startLevel(level, isContinue = false) {
-  const puzzleConfig = filamentPuzzleLevels[level];
-  if (!puzzleConfig) return;
+  const config = levelConfigurations.find((item) => item.id === level);
+  if (!config || config.id > getMaximumUnlockedLevel()) return;
 
   try {
     localStorage.setItem("cryogenic-level", String(level));
@@ -2930,13 +3058,25 @@ function startLevel(level, isContinue = false) {
 
   gameDialog.close();
   storageDoorOpen = false;
+  activeLevelConfig = config;
   reboundGame.angle = 0;
   energyProjectileSystem.reset();
   bumperAngleInput.value = "0";
+  bumperAngleInput.disabled = false;
+  bumperAngleReadout.textContent = "0°";
+  bumperControl.hidden = !config.features.manualBumper;
+  filamentPuzzlePanel.hidden = !config.features.puzzle;
+  kilnBank.hidden = !config.features.kilns;
+  frostHazardStatus.hidden = !config.features.frostHazards;
+  levelSector.lastChild.textContent = `LEVEL ${String(config.id).padStart(2, "0")} // ${config.location}`;
+  levelFooterSector.textContent = `SECTOR ${String(config.id).padStart(2, "0")}`;
+  levelKicker.textContent = config.kicker;
+  levelTitle.textContent = config.title;
+  levelObjective.textContent = config.objective;
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = "SELECT A FILAMENT AND RECEIVER TO BEGIN AIMING.";
-  activePuzzle = createFilamentPuzzle(puzzleConfig);
-  renderFilamentPuzzle(activePuzzle);
+  activePuzzle = config.puzzle ? createFilamentPuzzle(config.puzzle) : null;
+  if (activePuzzle) renderFilamentPuzzle(activePuzzle);
   environmentStatus.textContent = "STANDBY";
   levelActive = true;
   gameApp.classList.add("is-playing");
@@ -2948,12 +3088,12 @@ function startLevel(level, isContinue = false) {
   exitView.hidden = true;
   levelView.hidden = false;
   resetKilnZones();
-  updateFilamentPuzzleDisplay(activePuzzle);
+  if (activePuzzle) updateFilamentPuzzleDisplay(activePuzzle);
   resizeReboundCanvas();
   updateReboundControls();
-  document.querySelector("#level-status").textContent = isContinue
-    ? "Saved session restored. Level 01 is ready."
-    : "Level 01 started. Your objective is active.";
+  levelStatus.textContent = isContinue
+    ? `Saved session restored. Level ${String(config.id).padStart(2, "0")}: ${config.title}.`
+    : `Level ${String(config.id).padStart(2, "0")} started: ${config.title}.`;
   canvas.focus({ preventScroll: true });
   if (!motionEnabled) requestAnimationFrame(animate);
 }
@@ -2965,13 +3105,14 @@ function continueGame() {
   } catch {
     savedLevel = 1;
   }
-  startLevel(savedLevel, true);
+  startLevel(Math.min(savedLevel, getMaximumUnlockedLevel()), true);
 }
 
 function returnToMenu() {
   gameDialog.close();
   levelActive = false;
   pressedKeys.clear();
+  clearInteractionHud();
   gameApp.classList.remove("is-playing");
   missionView.hidden = true;
   levelView.hidden = true;
@@ -3003,6 +3144,7 @@ function handleMenuAction(actionButton) {
     case "exit":
       levelActive = false;
       pressedKeys.clear();
+      clearInteractionHud();
       gameApp.classList.remove("is-playing");
       mainMenu.hidden = true;
       levelView.hidden = true;
@@ -3014,7 +3156,14 @@ function handleMenuAction(actionButton) {
       break;
     case "locked-level": {
       const message = document.querySelector("#locked-message");
-      message.textContent = "This sector is not available in the current build.";
+      const requestedLevel = levelConfigurations.find(
+        (config) => config.id === Number(actionButton.dataset.level)
+      );
+      const prerequisite = requestedLevel
+        && levelConfigurations.find((config) => config.id === requestedLevel.id - 1);
+      message.textContent = prerequisite
+        ? `Complete ${prerequisite.title} to unlock ${requestedLevel.title}.`
+        : "This level is not available.";
       break;
     }
     case "menu":

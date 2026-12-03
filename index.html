@@ -13,6 +13,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="style.css" />
+    <script src="levels.js" defer></script>
     <script src="game.js" defer></script>
   </head>
   <body>
@@ -112,7 +113,7 @@
               <strong>Start Mission</strong>
               <span class="mission-arrow" aria-hidden="true">&#8594;</span>
             </button>
-            <p>MISSION 01 <span>//</span> CRYO BAY A</p>
+            <p>LEVEL 01 <span>//</span> FROZEN ENTRY CHAMBER</p>
           </div>
           <button class="back-button mission-back" type="button" data-action="menu">
             <span aria-hidden="true">&#8592;</span> Return to Main Menu
@@ -122,20 +123,20 @@
 
       <section id="level-view" class="level-view" aria-labelledby="level-title" hidden>
         <div class="level-topline">
-          <p class="menu-eyebrow"><span></span> LEVEL 01 // NORTH WING</p>
+          <p id="level-sector" class="menu-eyebrow"><span></span> LEVEL 01 // NORTH WING</p>
           <button class="back-button" type="button" data-action="menu">
             <span aria-hidden="true">&#8592;</span> Main Menu
           </button>
         </div>
         <div class="level-main">
           <div class="level-content">
-            <p class="level-kicker">CRYO BAY A <span>/</span> INITIALIZATION COMPLETE</p>
-            <h2 id="level-title">The Quiet Below</h2>
+            <p id="level-kicker" class="level-kicker">MOVEMENT TRAINING // INITIALIZATION</p>
+            <h2 id="level-title">Frozen Entry Chamber</h2>
             <div class="level-objective">
               <span class="objective-marker" aria-hidden="true"></span>
               <div>
                 <p class="menu-eyebrow">CURRENT OBJECTIVE</p>
-                <p>Rebound each filament into its matching receiver, then keep its kiln and energy core within their safe temperature ranges.</p>
+                <p id="level-objective">Move through the entry chamber and reach the storage door.</p>
               </div>
             </div>
             <p id="level-status" class="level-status" role="status">Level 01 is ready.</p>
@@ -195,7 +196,7 @@
           <div id="kiln-zones" class="kiln-zones" aria-label="Kiln temperature zones"></div>
         </section>
         <div class="level-footer">
-          <span>FACILITY 09 <strong>//</strong> SECTOR 01</span>
+          <span>FACILITY 09 <strong>//</strong> <span id="level-footer-sector">SECTOR 01</span></span>
           <span>ENVIRONMENTAL SYSTEMS <strong>STANDBY</strong></span>
         </div>
       </section>

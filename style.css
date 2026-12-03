@@ -1206,6 +1206,13 @@ body {
   line-height: 1.35;
 }
 
+.filament-puzzle[hidden],
+.kiln-bank[hidden],
+.bumper-control[hidden],
+.frost-hazard-status[hidden] {
+  display: none;
+}
+
 .rebound-console {
   margin-top: 12px;
   border: 1px solid rgba(111, 201, 219, 0.22);
@@ -2195,6 +2202,12 @@ body {
 }
 
 .level-list {
+  display: grid;
+  gap: 9px;
+}
+
+.level-complete-actions {
+  margin-top: 18px;
   display: grid;
   gap: 9px;
 }
