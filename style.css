@@ -1199,6 +1199,34 @@ body {
   white-space: nowrap;
 }
 
+.puzzle-readouts {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.puzzle-timer {
+  min-width: 56px;
+  margin: 0;
+  padding: 7px 8px;
+  border: 1px solid rgba(139, 226, 215, 0.3);
+  color: #b8d7dc;
+  font: 10px "DM Mono", monospace;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.puzzle-timer[data-state="warning"] {
+  border-color: #ffb25f;
+  color: #ffd099;
+}
+
+.puzzle-timer[data-state="critical"] {
+  border-color: #ff6667;
+  color: #ffb0a7;
+  animation: circuit-warning 500ms ease-in-out infinite alternate;
+}
+
 .puzzle-instructions {
   margin: 9px 0 0;
   color: #a9c1c9;
@@ -1500,6 +1528,11 @@ body {
   box-shadow: 0 0 12px rgba(96, 224, 242, 0.3);
 }
 
+.pyrometer-receiver[data-state="next"] {
+  border-color: #f0c983;
+  box-shadow: 0 0 10px rgba(240, 201, 131, 0.28);
+}
+
 .filament-feedback {
   min-height: 30px;
   margin: 10px 0 0;
@@ -1547,7 +1580,7 @@ body {
   letter-spacing: 0.09em;
 }
 
-.kiln-kicker span {
+.kiln-kicker > span:first-child {
   width: 5px;
   height: 5px;
   background: var(--menu-cyan);

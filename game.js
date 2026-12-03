@@ -12,6 +12,7 @@ const dialogContent = document.querySelector("#dialog-content");
 const puzzleTitle = document.querySelector("#filament-puzzle-title");
 const puzzleInstructions = document.querySelector("#puzzle-instructions");
 const puzzleProgress = document.querySelector("#puzzle-progress");
+const puzzleTimer = document.querySelector("#puzzle-timer");
 const filamentSources = document.querySelector("#filament-sources");
 const pyrometerReceivers = document.querySelector("#pyrometer-receivers");
 const puzzleConnections = document.querySelector("#puzzle-connections");
@@ -30,6 +31,7 @@ const kilnBank = document.querySelector(".kiln-bank");
 const bumperControl = document.querySelector(".bumper-control");
 const environmentStatus = document.querySelector(".level-footer span:last-child strong");
 const kilnZonesContainer = document.querySelector("#kiln-zones");
+const kilnArrayCount = document.querySelector("#kiln-array-count");
 const kilnBankStatus = document.querySelector("#kiln-bank-status");
 const kilnZoneProgress = document.querySelector("#kiln-zone-progress");
 const reboundCanvas = document.querySelector("#rebound-canvas");
@@ -90,6 +92,8 @@ const kilnZoneConfig = [
   { id: "kiln-02", label: "KILN 02", receiverId: "receiver-02", color: "yellow", required: 240 },
   { id: "kiln-03", label: "KILN 03", receiverId: "receiver-03", color: "red", required: 300 },
   { id: "kiln-04", label: "KILN 04", receiverId: "receiver-04", color: "blue", required: 360 },
+  { id: "kiln-05", label: "KILN 05", receiverId: "receiver-05", color: "green", required: 420 },
+  { id: "kiln-06", label: "KILN 06", receiverId: "receiver-06", color: "yellow", required: 480 },
 ];
 const kilnZones = kilnZoneConfig.map((zone) => ({
   ...zone,
@@ -197,7 +201,7 @@ class EnergyProjectileSystem {
 
       let remainingDistance = projectile.speed * delta;
       let collisions = 0;
-      while (remainingDistance > 0.01 && collisions < 4 && projectile.active) {
+      while (remainingDistance > 0.01 && collisions < 8 && projectile.active) {
         const speed = Math.hypot(projectile.velocityX, projectile.velocityY);
         const direction = {
           x: projectile.velocityX / speed,
@@ -308,31 +312,51 @@ class EnergyProjectileSystem {
 
 const energyProjectileSystem = new EnergyProjectileSystem();
 
-function createFilamentPuzzle(config) {
+function createFilamentPuzzle(config, timeLimit = 0) {
   const filamentSet = new Set(config.filaments);
-  const receiverSet = new Set(config.receivers.map((receiver) => receiver.color));
   const receiverIdSet = new Set(config.receivers.map((receiver) => receiver.id));
+  const sequenceSet = new Set(config.sequence || []);
   const validConfig = config.filaments.length > 0
     && filamentSet.size === config.filaments.length
     && config.filaments.every((color) => Object.prototype.hasOwnProperty.call(filamentColors, color))
-    && receiverSet.size === config.receivers.length
+    && config.receivers.length >= config.filaments.length
     && receiverIdSet.size === config.receivers.length
     && config.receivers.every((receiver) => receiver.id && receiver.label && filamentSet.has(receiver.color))
-    && config.receivers.length === config.filaments.length;
+    && config.filaments.every((color) => config.receivers.some((receiver) => receiver.color === color))
+    && (!config.sequence
+      || (config.sequence.length === config.receivers.length
+        && sequenceSet.size === config.receivers.length
+        && config.sequence.every((receiverId) => receiverIdSet.has(receiverId))));
 
   if (!validConfig) throw new Error("Invalid filament puzzle configuration.");
 
   return {
     config,
+    timeLimit,
+    timeRemaining: timeLimit,
+    timerStarted: false,
+    timedOut: false,
+    lastTimerDisplay: null,
     selectedColor: null,
     selectedReceiverId: null,
-    completedColors: new Set(),
     connections: new Map(),
     warningConnections: new Map(),
     warningTimers: new Map(),
     sourceButtons: new Map(),
     receiverButtons: new Map(),
   };
+}
+
+function hasAvailableReceiverForColor(puzzle, color) {
+  return puzzle.config.receivers.some((receiver) => (
+    receiver.color === color && !puzzle.connections.has(receiver.id)
+  ));
+}
+
+function getExpectedReceiverId(puzzle) {
+  return puzzle.config.sequence
+    ? puzzle.config.sequence[puzzle.connections.size] || null
+    : null;
 }
 
 function getCoreSafeRange(zone) {
@@ -740,6 +764,9 @@ function createReceiverButton(receiver) {
 function renderFilamentPuzzle(puzzle) {
   puzzleTitle.textContent = puzzle.config.title;
   puzzleInstructions.textContent = puzzle.config.instructions;
+  puzzleTimer.hidden = !puzzle.timeLimit;
+  puzzleTimer.dataset.state = "ready";
+  puzzleTimer.textContent = puzzle.timeLimit ? formatPuzzleTime(puzzle.timeLimit) : "";
   filamentSources.replaceChildren();
   pyrometerReceivers.replaceChildren();
   puzzle.sourceButtons.clear();
@@ -763,8 +790,9 @@ function renderFilamentPuzzle(puzzle) {
 
 function updateFilamentPuzzleDisplay(puzzle) {
   const projectileActive = energyProjectileSystem.hasActiveProjectiles;
+  const expectedReceiverId = getExpectedReceiverId(puzzle);
   for (const [color, button] of puzzle.sourceButtons) {
-    const connected = puzzle.completedColors.has(color);
+    const connected = !hasAvailableReceiverForColor(puzzle, color);
     const selected = puzzle.selectedColor === color;
     button.disabled = connected || projectileActive;
     button.dataset.state = connected ? "active" : selected ? "selected" : "idle";
@@ -778,13 +806,14 @@ function updateFilamentPuzzleDisplay(puzzle) {
     if (connected) button.dataset.state = "active";
     else if (button.dataset.state === "warning") button.dataset.state = "warning";
     else if (puzzle.selectedReceiverId === receiver.id) button.dataset.state = "target";
+    else if (expectedReceiverId === receiver.id) button.dataset.state = "next";
     else button.dataset.state = "idle";
   }
 
-  puzzleProgress.textContent = `${puzzle.completedColors.size} / ${puzzle.config.filaments.length}`;
+  puzzleProgress.textContent = `${puzzle.connections.size} / ${puzzle.config.receivers.length}`;
   puzzleProgress.setAttribute(
     "aria-label",
-    `${puzzle.completedColors.size} of ${puzzle.config.filaments.length} circuits activated`
+    `${puzzle.connections.size} of ${puzzle.config.receivers.length} receivers activated`
   );
   renderFilamentConnections(puzzle);
 }
@@ -846,9 +875,12 @@ function renderFilamentConnections(puzzle) {
 }
 
 function selectFilament(color) {
-  if (!activePuzzle || activePuzzle.completedColors.has(color)
+  if (!activePuzzle || !hasAvailableReceiverForColor(activePuzzle, color)
     || energyProjectileSystem.hasActiveProjectiles) return;
   activePuzzle.selectedColor = activePuzzle.selectedColor === color ? null : color;
+  if (activePuzzle.selectedColor && activePuzzle.timeLimit > 0) {
+    activePuzzle.timerStarted = true;
+  }
   updateFilamentPuzzleDisplay(activePuzzle);
   updateReboundControls();
 
@@ -865,17 +897,43 @@ function selectFilament(color) {
   }
 }
 
+function formatPuzzleTime(seconds) {
+  const totalSeconds = Math.max(0, Math.ceil(seconds));
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainder = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
+function updatePuzzleTimer(delta) {
+  if (!activePuzzle || !activePuzzle.timeLimit || !activePuzzle.timerStarted
+    || activePuzzle.timedOut) return;
+
+  activePuzzle.timeRemaining = Math.max(0, activePuzzle.timeRemaining - delta);
+  const displaySeconds = Math.ceil(activePuzzle.timeRemaining);
+  if (displaySeconds !== activePuzzle.lastTimerDisplay) {
+    activePuzzle.lastTimerDisplay = displaySeconds;
+    puzzleTimer.textContent = formatPuzzleTime(activePuzzle.timeRemaining);
+    puzzleTimer.dataset.state = displaySeconds <= 10
+      ? "critical"
+      : displaySeconds <= 30
+        ? "warning"
+        : "ready";
+  }
+
+  if (activePuzzle.timeRemaining <= 0) {
+    activePuzzle.timedOut = true;
+    failTimedChallenge();
+  }
+}
+
 function getAutomaticBumperAngle(receiverId) {
-  const receiverIndex = activePuzzle.config.receivers.findIndex(
-    (receiver) => receiver.id === receiverId
-  );
   const bounds = reboundCanvas.getBoundingClientRect();
-  const receiverRows = [0.23, 0.41, 0.59, 0.77];
-  if (receiverIndex < 0 || !bounds.width || !bounds.height) return 0;
-  const targetY = bounds.height * receiverRows[receiverIndex];
-  const targetX = bounds.width * 0.91;
-  const bumperX = bounds.width * 0.47;
-  return Math.atan2(targetY - bounds.height * 0.5, targetX - bumperX)
+  if (!bounds.width || !bounds.height) return 0;
+  const layout = getReboundLayout(bounds.width, bounds.height);
+  const receiver = layout.receivers.find((item) => item.id === receiverId);
+  const bumper = layout.bumpers.find((item) => item.adjustable) || layout.bumpers[0];
+  if (!receiver || !bumper) return 0;
+  return Math.atan2(receiver.y - bumper.center.y, receiver.x - bumper.center.x)
     * 90 / Math.PI;
 }
 
@@ -886,6 +944,18 @@ function routeFilament(receiverId) {
   if (!activePuzzle.selectedColor) {
     filamentFeedback.dataset.state = "warning";
     filamentFeedback.textContent = "Select a filament before choosing a receiver.";
+    return;
+  }
+
+  const expectedReceiverId = getExpectedReceiverId(activePuzzle);
+  if (expectedReceiverId && receiverId !== expectedReceiverId) {
+    const expectedReceiver = activePuzzle.config.receivers.find(
+      (item) => item.id === expectedReceiverId
+    );
+    filamentFeedback.dataset.state = "warning";
+    filamentFeedback.textContent = `COLOR SEQUENCE // ROUTE ${filamentColors[expectedReceiver.color].label} ${expectedReceiver.label} NEXT.`;
+    reboundStatus.dataset.state = "warning";
+    reboundStatus.textContent = `ORDER LOCKED // ${expectedReceiver.label} IS NEXT IN THE COMBINATION.`;
     return;
   }
 
@@ -938,7 +1008,6 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
     return;
   }
 
-  activePuzzle.completedColors.add(color);
   activePuzzle.connections.set(receiverId, color);
   activePuzzle.warningConnections.delete(receiverId);
   activateKilnZone(receiverId);
@@ -947,14 +1016,14 @@ function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
   clearTimeout(activePuzzle.warningTimers.get(receiverId));
   updateFilamentPuzzleDisplay(activePuzzle);
 
-  const completed = activePuzzle.completedColors.size;
-  const total = activePuzzle.config.filaments.length;
+  const completed = activePuzzle.connections.size;
+  const total = activePuzzle.config.receivers.length;
   reboundStatus.dataset.state = "success";
   if (completed === total) {
     filamentFeedback.dataset.state = "success";
     filamentFeedback.textContent = "MATCH CONFIRMED // PYROMETER ARRAY ONLINE";
     reboundStatus.textContent = `ALL ${total} RECEIVERS ONLINE // REBOUND ARRAY RESTORED.`;
-    levelStatus.textContent = `All ${total} filament circuits are active.`;
+    levelStatus.textContent = `All ${total} receiver circuits are active.`;
   } else {
     filamentFeedback.dataset.state = "success";
     filamentFeedback.textContent = `${filamentColors[color].label} matched. Circuit active (${completed}/${total}).`;
@@ -982,28 +1051,46 @@ function handleFilamentPuzzleClick(event) {
 }
 
 function getReboundLayout(width, height) {
-  const angle = reboundGame.angle * Math.PI / 180;
-  const center = { x: width * 0.47, y: height * 0.5 };
-  const halfLength = Math.min(width * 0.09, 41);
-  const offsetX = Math.cos(angle) * halfLength;
-  const offsetY = Math.sin(angle) * halfLength;
+  const bumperConfigs = activePuzzle.config.bumpers || [
+    { id: "PRIMARY", x: 0.47, y: 0.5, halfLength: 0.09, adjustable: true },
+  ];
+  const bumpers = bumperConfigs.map((bumperConfig) => {
+    const angleDegrees = bumperConfig.adjustable ? reboundGame.angle : bumperConfig.angle;
+    const angle = angleDegrees * Math.PI / 180;
+    const center = {
+      x: width * bumperConfig.x,
+      y: height * bumperConfig.y,
+    };
+    const halfLength = Math.min(width * bumperConfig.halfLength, 41);
+    const offsetX = Math.cos(angle) * halfLength;
+    const offsetY = Math.sin(angle) * halfLength;
+    return {
+      ...bumperConfig,
+      center,
+      first: { x: center.x - offsetX, y: center.y - offsetY },
+      second: { x: center.x + offsetX, y: center.y + offsetY },
+      angle,
+    };
+  });
   const receiverRows = [0.23, 0.41, 0.59, 0.77];
-  const bumper = {
-    center,
-    first: { x: center.x - offsetX, y: center.y - offsetY },
-    second: { x: center.x + offsetX, y: center.y + offsetY },
-    angle,
-  };
+  const receiverRowsForFallback = activePuzzle.config.receivers.length > receiverRows.length
+    ? activePuzzle.config.receivers.map((receiver, index, receivers) => (
+      Number.isFinite(receiver.row)
+        ? receiver.row
+        : 0.18 + index / Math.max(1, receivers.length - 1) * 0.64
+    ))
+    : receiverRows;
   return {
     width,
     height,
     source: { x: width * 0.09, y: height * 0.5 },
-    bumper,
-    bumpers: [bumper],
+    bumper: bumpers.find((bumper) => bumper.adjustable) || bumpers[0],
+    bumpers,
+    maxBounces: activePuzzle.config.maxBounces || bumpers.length,
     receivers: activePuzzle.config.receivers.map((receiver, index) => ({
       ...receiver,
       x: width * 0.91,
-      y: height * receiverRows[index],
+      y: height * (Number.isFinite(receiver.row) ? receiver.row : receiverRowsForFallback[index]),
       radius: 9,
     })),
   };
@@ -1063,47 +1150,56 @@ function getRayReceiverHit(origin, direction, receivers) {
   return nearestHit;
 }
 
+function getRayBoundary(origin, direction, width, height) {
+  const candidates = [];
+  if (direction.x > 0) candidates.push((width - 5 - origin.x) / direction.x);
+  else if (direction.x < 0) candidates.push((5 - origin.x) / direction.x);
+  if (direction.y > 0) candidates.push((height - 5 - origin.y) / direction.y);
+  else if (direction.y < 0) candidates.push((5 - origin.y) / direction.y);
+  const distance = Math.min(...candidates.filter((candidate) => candidate > 0.001));
+  return {
+    x: origin.x + direction.x * distance,
+    y: origin.y + direction.y * distance,
+  };
+}
+
 function getReboundTrace(width, height) {
   const layout = getReboundLayout(width, height);
-  const initialDirection = { x: 1, y: 0 };
   const points = [layout.source];
   let origin = layout.source;
-  let direction = initialDirection;
+  let direction = { x: 1, y: 0 };
   let bounced = false;
+  let targetHit = null;
 
-  if (Math.abs(reboundGame.angle) > 0.25) {
-    const intersection = raySegmentIntersection(
-      origin,
-      direction,
-      layout.bumper.first,
-      layout.bumper.second
-    );
-    if (intersection) {
-      origin = intersection.point;
-      points.push(origin);
-      direction = reflectDirection(direction, layout.bumper.angle);
-      bounced = true;
+  for (let bounceCount = 0; bounceCount <= layout.maxBounces; bounceCount += 1) {
+    let nearestBumperHit = null;
+    for (const bumper of layout.bumpers) {
+      const hit = raySegmentIntersection(origin, direction, bumper.first, bumper.second);
+      if (hit && hit.distance > 0.001
+        && (!nearestBumperHit || hit.distance < nearestBumperHit.distance)) {
+        nearestBumperHit = { ...hit, bumper };
+      }
     }
-  }
 
-  let endpoint = { x: width - 5, y: origin.y };
-  if (Math.abs(direction.x) > 0.0001) {
-    const distance = (width - 5 - origin.x) / direction.x;
-    if (distance > 0) endpoint = {
-      x: origin.x + direction.x * distance,
-      y: origin.y + direction.y * distance,
-    };
+    const receiverHit = getRayReceiverHit(origin, direction, layout.receivers);
+    if (bounced && receiverHit
+      && (!nearestBumperHit || receiverHit.distance < nearestBumperHit.distance)) {
+      targetHit = receiverHit;
+      points.push(receiverHit.point);
+      break;
+    }
+
+    if (nearestBumperHit && bounceCount < layout.maxBounces) {
+      points.push(nearestBumperHit.point);
+      origin = nearestBumperHit.point;
+      direction = reflectDirection(direction, nearestBumperHit.bumper.angle);
+      bounced = true;
+      continue;
+    }
+
+    points.push(getRayBoundary(origin, direction, width, height));
+    break;
   }
-  const targetHit = bounced
-    ? getRayReceiverHit(origin, direction, layout.receivers)
-    : null;
-  if (targetHit && Math.hypot(
-    targetHit.point.x - origin.x,
-    targetHit.point.y - origin.y
-  ) < Math.hypot(endpoint.x - origin.x, endpoint.y - origin.y)) {
-    endpoint = targetHit.point;
-  }
-  points.push(endpoint);
   return { layout, points, bounced, direction, targetHit };
 }
 
@@ -1206,34 +1302,47 @@ function drawReboundPuzzle() {
   ctx.stroke();
   ctx.restore();
 
-  const bumper = trace.layout.bumper;
-  ctx.lineCap = "round";
-  ctx.lineWidth = 12;
-  ctx.strokeStyle = "rgba(53, 176, 199, 0.18)";
-  ctx.shadowColor = "#4ddbed";
-  ctx.shadowBlur = 12;
-  ctx.beginPath();
-  ctx.moveTo(bumper.first.x, bumper.first.y);
-  ctx.lineTo(bumper.second.x, bumper.second.y);
-  ctx.stroke();
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = "#8ee9f0";
-  ctx.shadowBlur = 4;
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-  for (const point of [bumper.first, bumper.second]) {
+  trace.layout.bumpers.forEach((bumper, index) => {
+    const adjustable = Boolean(bumper.adjustable);
+    const bumperColor = adjustable ? "#8ee9f0" : "#e4bd7b";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = adjustable ? "rgba(53, 176, 199, 0.18)" : "rgba(228, 189, 123, 0.16)";
+    ctx.shadowColor = adjustable ? "#4ddbed" : "#e4bd7b";
+    ctx.shadowBlur = 12;
     ctx.beginPath();
-    ctx.arc(point.x, point.y, 3, 0, Math.PI * 2);
-    ctx.fillStyle = "#d8fcff";
-    ctx.fill();
-  }
+    ctx.moveTo(bumper.first.x, bumper.first.y);
+    ctx.lineTo(bumper.second.x, bumper.second.y);
+    ctx.stroke();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = bumperColor;
+    ctx.shadowBlur = 4;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    for (const point of [bumper.first, bumper.second]) {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = adjustable ? "#d8fcff" : "#ffe5b6";
+      ctx.fill();
+    }
+    ctx.fillStyle = bumperColor;
+    ctx.font = "6px 'DM Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(adjustable ? "A" : `B${index}`, bumper.center.x, bumper.center.y - 7);
+  });
 
   energyProjectileSystem.draw(ctx);
 
   ctx.fillStyle = "rgba(160, 198, 208, 0.68)";
   ctx.font = "7px 'DM Mono', monospace";
   ctx.textAlign = "left";
-  ctx.fillText(trace.bounced ? "REBOUND TRACE" : "NO REBOUND // ROTATE BUMPER", 10, 14);
+  ctx.fillText(
+    trace.bounced
+      ? `${trace.layout.bumpers.length} SURFACES // REBOUND TRACE`
+      : "NO REBOUND // ROTATE BUMPER",
+    10,
+    14
+  );
   ctx.textAlign = "right";
   ctx.fillStyle = matchingTarget ? "#9af0b2" : "rgba(160, 198, 208, 0.68)";
   ctx.fillText(
@@ -2603,6 +2712,13 @@ function getInteractionPromptText(object) {
     if (activePuzzle.connections.has(object.receiver.id)) {
       return `E  //  ${object.receiver.label} ALREADY ACTIVE`;
     }
+    const expectedReceiverId = getExpectedReceiverId(activePuzzle);
+    if (expectedReceiverId && expectedReceiverId !== object.receiver.id) {
+      const expectedReceiver = activePuzzle.config.receivers.find(
+        (receiver) => receiver.id === expectedReceiverId
+      );
+      return `E  //  COLOR SEQUENCE // NEXT ${filamentColors[expectedReceiver.color].label} ${expectedReceiver.label}`;
+    }
     if (activePuzzle.selectedReceiverId === object.receiver.id) {
       return `E  //  ${filamentColors[object.receiver.color].label} ${object.receiver.label} SELECTED // AIM AND LAUNCH`;
     }
@@ -2857,6 +2973,7 @@ function animate(timestamp) {
   lastFrameTime = timestamp;
 
   if (levelActive) updatePlayer(delta, bounds.width, bounds.height);
+  if (levelActive) updatePuzzleTimer(delta);
   if (levelActive) {
     updateEnergyProjectiles(delta);
     updateKilnZones(delta);
@@ -2999,6 +3116,31 @@ function completeActiveLevel() {
   );
 }
 
+function failTimedChallenge() {
+  if (!levelActive || !activePuzzle) return;
+  const failedLevel = activeLevelConfig;
+  levelActive = false;
+  pressedKeys.clear();
+  clearInteractionHud();
+  openDialog(
+    "Time Limit Reached",
+    `LEVEL ${String(failedLevel.id).padStart(2, "0")} // CHALLENGE FAILED`,
+    `<p>The receiver sequence was not completed in time. Retry the level to reset its timer and circuits.</p>
+    <div class="level-complete-actions">
+      <button class="menu-action menu-action-primary" type="button" data-action="retry-level">
+        <span class="action-index">${String(failedLevel.id).padStart(2, "0")}</span>
+        <span class="action-label">Retry ${failedLevel.title}</span>
+        <span class="action-arrow" aria-hidden="true">&#8634;</span>
+      </button>
+      <button class="menu-action" type="button" data-action="menu">
+        <span class="action-index">CV</span>
+        <span class="action-label">Return to Main Menu</span>
+        <span class="action-arrow" aria-hidden="true">&#8594;</span>
+      </button>
+    </div>`
+  );
+}
+
 function openSettings() {
   openDialog(
     "Settings",
@@ -3075,7 +3217,18 @@ function startLevel(level, isContinue = false) {
   levelObjective.textContent = config.objective;
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = "SELECT A FILAMENT AND RECEIVER TO BEGIN AIMING.";
-  activePuzzle = config.puzzle ? createFilamentPuzzle(config.puzzle) : null;
+  activePuzzle = config.puzzle
+    ? createFilamentPuzzle(config.puzzle, config.timeLimit || 0)
+    : null;
+  const zoneCountWords = ["ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"];
+  kilnArrayCount.textContent = zoneCountWords[config.kilnReceiverIds.length]
+    || String(config.kilnReceiverIds.length);
+  const receiverCount = config.puzzle ? config.puzzle.receivers.length : 0;
+  const bumperCount = config.puzzle ? (config.puzzle.bumpers || []).length || 1 : 0;
+  reboundCanvas.setAttribute(
+    "aria-label",
+    `Energy projectile trajectory preview with ${receiverCount} receivers and ${bumperCount} rebound surfaces`
+  );
   if (activePuzzle) renderFilamentPuzzle(activePuzzle);
   environmentStatus.textContent = "STANDBY";
   levelActive = true;
@@ -3153,6 +3306,9 @@ function handleMenuAction(actionButton) {
       break;
     case "select-level":
       startLevel(Number(actionButton.dataset.level));
+      break;
+    case "retry-level":
+      if (activeLevelConfig) startLevel(activeLevelConfig.id);
       break;
     case "locked-level": {
       const message = document.querySelector("#locked-message");

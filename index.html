@@ -150,11 +150,14 @@
                 <p class="puzzle-kicker"><span></span> FROST-VALVE // PYROMETER ARRAY</p>
                 <h3 id="filament-puzzle-title">Pyrometer Array</h3>
               </div>
-              <p id="puzzle-progress" class="puzzle-progress" aria-label="Circuits activated">0 / 4</p>
+              <div class="puzzle-readouts">
+                <p id="puzzle-progress" class="puzzle-progress" aria-label="Receivers activated">0 / 4</p>
+                <p id="puzzle-timer" class="puzzle-timer" data-state="ready" role="timer" aria-label="Time remaining" aria-live="off" hidden></p>
+              </div>
             </header>
             <p id="puzzle-instructions" class="puzzle-instructions">Select a filament and its matching receiver. Rotate the bumper until the trajectory locks, then launch.</p>
             <div class="rebound-console">
-              <canvas id="rebound-canvas" role="img" aria-label="Energy projectile trajectory preview with an angled rebound bumper and four pyrometer receivers"></canvas>
+              <canvas id="rebound-canvas" role="img" aria-label="Energy projectile trajectory preview"></canvas>
               <div class="rebound-controls">
                 <label class="bumper-control" for="bumper-angle">
                   <span><strong>BUMPER ANGLE</strong><output id="bumper-angle-readout" for="bumper-angle">0°</output></span>
@@ -185,7 +188,7 @@
         <section class="kiln-bank" aria-labelledby="kiln-bank-title">
           <header class="kiln-bank-heading">
             <div>
-              <p class="kiln-kicker"><span></span> THERMAL CONTROL // FOUR ZONE ARRAY</p>
+              <p class="kiln-kicker"><span></span> THERMAL CONTROL // <span id="kiln-array-count">FOUR</span> ZONE ARRAY</p>
               <h3 id="kiln-bank-title">Kiln Regulation</h3>
             </div>
             <p id="kiln-zone-progress" class="kiln-zone-progress">0 / 4 REGULATED</p>
