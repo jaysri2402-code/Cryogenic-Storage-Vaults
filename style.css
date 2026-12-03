@@ -1982,6 +1982,29 @@ body {
   letter-spacing: 0.06em;
 }
 
+.frost-hazard-status {
+  max-width: 530px;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid #65dff0;
+  background: rgba(5, 22, 32, 0.7);
+  color: #a8eaf2;
+  font: 700 8px/1.55 "DM Mono", monospace;
+  letter-spacing: 0.045em;
+}
+
+.frost-hazard-status[data-state="warning"] {
+  border-color: #ffb25f;
+  color: #ffd099;
+  background: rgba(48, 34, 24, 0.78);
+}
+
+.frost-hazard-status[data-state="danger"] {
+  border-color: #ff6667;
+  color: #ffb0a7;
+  background: rgba(54, 22, 27, 0.82);
+}
+
   .control-hint {
     margin: 18px 0 0;
     display: flex;

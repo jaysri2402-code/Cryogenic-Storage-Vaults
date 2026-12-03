@@ -17,6 +17,7 @@ const pyrometerReceivers = document.querySelector("#pyrometer-receivers");
 const puzzleConnections = document.querySelector("#puzzle-connections");
 const filamentFeedback = document.querySelector("#filament-feedback");
 const levelStatus = document.querySelector("#level-status");
+const frostHazardStatus = document.querySelector("#frost-hazard-status");
 const environmentStatus = document.querySelector(".level-footer span:last-child strong");
 const kilnZonesContainer = document.querySelector("#kiln-zones");
 const kilnBankStatus = document.querySelector("#kiln-bank-status");
@@ -31,6 +32,8 @@ const settings = loadSettings();
 let motionEnabled = !settings.reduceMotion;
 let levelActive = false;
 let lastFrameTime = 0;
+let levelElapsedTime = 0;
+let frostHazardStatusText = "";
 let activePuzzle = null;
 const camera = { x: 0 };
 const pressedKeys = new Set();
@@ -56,6 +59,15 @@ const physicsConfig = {
   maximumHorizontalSpeed: 300,
   gravity: 1400,
   jumpSpeed: 640,
+};
+const frostHazardConfig = {
+  firstWalkwayIndex: 2,
+  walkwayInterval: 4,
+  cycleDuration: 16,
+  phaseOffset: 1.25,
+  warningStart: 8,
+  unstableStart: 12,
+  reformingStart: 14.5,
 };
 const filamentColors = {
   red: { label: "RED", hex: "#ff5b63", glow: "rgba(255, 91, 99, 0.72)" },
@@ -1279,7 +1291,7 @@ function drawVaultScene(ctx, width, height, timestamp = 0) {
     drawSideScrollingLevel(ctx, width, height, timestamp);
     ctx.save();
     ctx.translate(-camera.x, 0);
-    drawWalkways(ctx, width, height, worldWidth);
+    drawWalkways(ctx, width, height, worldWidth, timestamp);
     drawPlayer(ctx, timestamp);
     ctx.restore();
     return;
@@ -1352,6 +1364,24 @@ function drawSideWallPanels(ctx, width, height, parallaxOffset) {
     ctx.lineTo(panelX + panelWidth * 0.7, height * 0.33);
     ctx.lineTo(panelX + panelWidth * 0.75, height * 0.38);
     ctx.stroke();
+
+    if (panelIndex % 2 === 0) {
+      const fractureX = panelX + panelWidth * 0.53;
+      ctx.strokeStyle = "rgba(188, 232, 244, 0.34)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(fractureX, height * 0.15);
+      ctx.lineTo(fractureX - 6, height * 0.2);
+      ctx.lineTo(fractureX + 3, height * 0.25);
+      ctx.lineTo(fractureX - 8, height * 0.32);
+      ctx.lineTo(fractureX - 5, height * 0.39);
+      ctx.moveTo(fractureX + 2, height * 0.25);
+      ctx.lineTo(fractureX + 12, height * 0.28);
+      ctx.lineTo(fractureX + 16, height * 0.34);
+      ctx.moveTo(fractureX - 7, height * 0.31);
+      ctx.lineTo(fractureX - 18, height * 0.34);
+      ctx.stroke();
+    }
   }
 
   const coldGlow = ctx.createLinearGradient(0, 0, width, height * 0.6);
@@ -1839,6 +1869,49 @@ function getLevelWorldWidth(viewportWidth) {
   return viewportWidth * 4;
 }
 
+function getFrostHazardState(walkwayIndex) {
+  const hazardOffset = walkwayIndex - frostHazardConfig.firstWalkwayIndex;
+  if (hazardOffset < 0 || hazardOffset % frostHazardConfig.walkwayInterval !== 0) {
+    return {
+      isHazard: false,
+      hazardState: "safe",
+      hazardProgress: 0,
+      hazardSecondsRemaining: 0,
+    };
+  }
+
+  const hazardSlot = hazardOffset / frostHazardConfig.walkwayInterval;
+  const cycleTime = (levelElapsedTime + hazardSlot * frostHazardConfig.phaseOffset)
+    % frostHazardConfig.cycleDuration;
+  let hazardState = "stable";
+  let hazardProgress = 0;
+  let hazardSecondsRemaining = frostHazardConfig.warningStart - cycleTime;
+
+  if (cycleTime >= frostHazardConfig.reformingStart) {
+    hazardState = "reforming";
+    hazardProgress = (cycleTime - frostHazardConfig.reformingStart)
+      / (frostHazardConfig.cycleDuration - frostHazardConfig.reformingStart);
+    hazardSecondsRemaining = frostHazardConfig.cycleDuration - cycleTime;
+  } else if (cycleTime >= frostHazardConfig.unstableStart) {
+    hazardState = "unstable";
+    hazardProgress = (cycleTime - frostHazardConfig.unstableStart)
+      / (frostHazardConfig.reformingStart - frostHazardConfig.unstableStart);
+    hazardSecondsRemaining = frostHazardConfig.reformingStart - cycleTime;
+  } else if (cycleTime >= frostHazardConfig.warningStart) {
+    hazardState = "warning";
+    hazardProgress = (cycleTime - frostHazardConfig.warningStart)
+      / (frostHazardConfig.unstableStart - frostHazardConfig.warningStart);
+    hazardSecondsRemaining = frostHazardConfig.unstableStart - cycleTime;
+  }
+
+  return {
+    isHazard: true,
+    hazardState,
+    hazardProgress,
+    hazardSecondsRemaining,
+  };
+}
+
 function getWalkways(width, height, worldWidth) {
   const walkways = [];
   const walkwayWidth = Math.max(72, width * 0.16);
@@ -1852,21 +1925,87 @@ function getWalkways(width, height, worldWidth) {
       y: height * (walkwayIndex % 3 === 1 ? 0.7 : 0.82),
       width: walkwayWidth,
       height: 14,
+      ...getFrostHazardState(walkwayIndex),
     });
   }
   return walkways;
 }
 
-function drawWalkways(ctx, width, height, worldWidth) {
+function drawWalkways(ctx, width, height, worldWidth, timestamp) {
   for (const walkway of getWalkways(width, height, worldWidth)) {
+    const isUnavailable = walkway.hazardState === "unstable"
+      || walkway.hazardState === "reforming";
+    const isWarning = walkway.hazardState === "warning";
+    const platformColor = isWarning ? "#7c5541" : "#304c59";
+    const indicatorColor = isWarning ? "#ffb25f" : "#65dff0";
+
+    if (isUnavailable) {
+      ctx.fillStyle = "rgba(4, 17, 26, 0.52)";
+      ctx.fillRect(walkway.x, walkway.y + 3, walkway.width, walkway.height + 8);
+      const fractureX = walkway.x + walkway.width * 0.5;
+      const shardOffset = walkway.hazardState === "reforming"
+        ? 4 * (1 - walkway.hazardProgress)
+        : 4 + Math.sin(timestamp * 0.016) * 2;
+      ctx.fillStyle = "rgba(255, 170, 95, 0.72)";
+      ctx.beginPath();
+      ctx.moveTo(walkway.x + 3, walkway.y + 1);
+      ctx.lineTo(fractureX - shardOffset, walkway.y + 3);
+      ctx.lineTo(fractureX - 8 - shardOffset, walkway.y + walkway.height * 0.7);
+      ctx.lineTo(walkway.x + walkway.width * 0.24, walkway.y + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(walkway.x + walkway.width - 3, walkway.y + 1);
+      ctx.lineTo(fractureX + shardOffset, walkway.y + 3);
+      ctx.lineTo(fractureX + 8 + shardOffset, walkway.y + walkway.height * 0.7);
+      ctx.lineTo(walkway.x + walkway.width * 0.76, walkway.y + 5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(255, 190, 125, 0.85)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(fractureX - 8, walkway.y + 5);
+      ctx.lineTo(fractureX - 2, walkway.y + 11);
+      ctx.lineTo(fractureX - 5, walkway.y + walkway.height + 7);
+      ctx.moveTo(fractureX + 4, walkway.y + 4);
+      ctx.lineTo(fractureX + 1, walkway.y + 10);
+      ctx.lineTo(fractureX + 7, walkway.y + walkway.height + 9);
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffca88";
+      ctx.font = "700 7px 'DM Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        walkway.hazardState === "reforming" ? "REFORMING" : "FRACTURE",
+        walkway.x + walkway.width / 2,
+        walkway.y - 7
+      );
+      continue;
+    }
+
     ctx.fillStyle = "rgba(4, 17, 26, 0.92)";
     ctx.fillRect(walkway.x, walkway.y, walkway.width, walkway.height + 13);
-    ctx.fillStyle = "#304c59";
+    ctx.fillStyle = platformColor;
     ctx.fillRect(walkway.x, walkway.y, walkway.width, walkway.height);
     ctx.fillStyle = "rgba(193, 244, 249, 0.56)";
     ctx.fillRect(walkway.x + 3, walkway.y + 2, walkway.width - 6, 2);
-    ctx.fillStyle = "#65dff0";
+    ctx.fillStyle = indicatorColor;
     ctx.fillRect(walkway.x, walkway.y, walkway.width, 2);
+    if (walkway.isHazard) {
+      const pulse = 0.55 + Math.sin(timestamp * 0.012) * 0.3;
+      const crackProgress = isWarning
+        ? 0.3 + walkway.hazardProgress * 0.7
+        : 0.22;
+      drawPlatformCracks(
+        ctx,
+        walkway,
+        crackProgress,
+        isWarning
+          ? `rgba(255, 181, 100, ${pulse})`
+          : "rgba(134, 211, 228, 0.62)"
+      );
+    }
     for (let frostIndex = 0; frostIndex < 3; frostIndex += 1) {
       const shardX = walkway.x + walkway.width * (0.18 + frostIndex * 0.27);
       ctx.fillStyle = "rgba(186, 239, 248, 0.72)";
@@ -1883,11 +2022,50 @@ function drawWalkways(ctx, width, height, worldWidth) {
       ctx.fillStyle = "#a4cbd3";
       ctx.fillRect(boltX, walkway.y + 6, 2, 2);
     }
+
+    ctx.fillStyle = isWarning ? "#ffd099" : "#a8eff8";
+    ctx.font = "700 7px 'DM Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      isWarning
+        ? `MOVE ${Math.ceil(walkway.hazardSecondsRemaining)}s`
+        : walkway.isHazard
+          ? "CRACKED // STABLE"
+          : "SAFE",
+      walkway.x + walkway.width / 2,
+      walkway.y - 7
+    );
   }
 
   const floorY = height - 28;
   ctx.fillStyle = "rgba(95, 220, 239, 0.65)";
   ctx.fillRect(0, floorY, worldWidth, 2);
+  ctx.fillStyle = "rgba(145, 231, 244, 0.78)";
+  ctx.font = "700 8px 'DM Mono', monospace";
+  ctx.textAlign = "left";
+  ctx.fillText("SAFE FLOOR", camera.x + 12, floorY - 7);
+}
+
+function drawPlatformCracks(ctx, walkway, progress, color) {
+  const centerX = walkway.x + walkway.width / 2;
+  const branchLength = walkway.width * (0.04 + progress * 0.15);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.2;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 5;
+  ctx.beginPath();
+  ctx.moveTo(centerX, walkway.y + 1);
+  ctx.lineTo(centerX - 3, walkway.y + 5);
+  ctx.lineTo(centerX + 2, walkway.y + 8);
+  ctx.lineTo(centerX - 2, walkway.y + walkway.height - 1);
+  ctx.moveTo(centerX - 2, walkway.y + 6);
+  ctx.lineTo(centerX - branchLength, walkway.y + 4);
+  ctx.lineTo(centerX - branchLength - 3, walkway.y + 2);
+  ctx.moveTo(centerX + 1, walkway.y + 8);
+  ctx.lineTo(centerX + branchLength, walkway.y + 6);
+  ctx.lineTo(centerX + branchLength + 4, walkway.y + 3);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
 }
 
 function drawPlayer(ctx) {
@@ -2004,7 +2182,10 @@ function resetPlayer() {
   player.facing = 1;
   player.grounded = true;
   player.animationTime = 0;
+  levelElapsedTime = 0;
   camera.x = 0;
+  frostHazardStatusText = "";
+  frostHazardStatus.dataset.state = "safe";
 }
 
 function updateCamera(width, delta) {
@@ -2103,31 +2284,76 @@ function resolveGroundCollision(body, floorY) {
   body.grounded = true;
 }
 
+function updateFrostHazardFeedback(walkways, viewportWidth) {
+  const unavailablePlatformUnderPlayer = walkways.find((walkway) => (
+    walkway.isHazard
+      && (walkway.hazardState === "unstable" || walkway.hazardState === "reforming")
+      && overlapsHorizontally(player, walkway)
+      && player.y + player.height >= walkway.y - 6
+      && player.y <= walkway.y + walkway.height + 12
+  ));
+  const nearbyHazards = walkways
+    .filter((walkway) => walkway.isHazard
+      && walkway.x + walkway.width > player.x - 24
+      && walkway.x < player.x + viewportWidth * 0.9)
+    .sort((first, second) => Math.abs(first.x - player.x) - Math.abs(second.x - player.x));
+  const nearestHazard = nearbyHazards[0];
+  let state = "safe";
+  let message = "CYAN SAFE PLATFORMS AND THE SOLID FLOOR ARE SAFE. AMBER CRACKS WARN BEFORE A FRACTURE.";
+
+  if (unavailablePlatformUnderPlayer) {
+    state = "danger";
+    message = "FRACTURE DETECTED // PLATFORM IS UNSTABLE. MOVE TO A CYAN SAFE PLATFORM OR THE SAFE FLOOR.";
+  } else if (nearestHazard && nearestHazard.hazardState === "warning") {
+    state = "warning";
+    message = `FRACTURE WARNING // PLATFORM COLLAPSES IN ${Math.ceil(nearestHazard.hazardSecondsRemaining)}s. MOVE TO A CYAN SAFE AREA.`;
+  } else if (nearestHazard && nearestHazard.hazardState === "unstable") {
+    state = "danger";
+    message = "FRACTURE ACTIVE // PLATFORM IS GONE. USE A CYAN SAFE PLATFORM OR THE SAFE FLOOR.";
+  } else if (nearestHazard && nearestHazard.hazardState === "reforming") {
+    state = "warning";
+    message = "PLATFORM REFORMING // KEEP CLEAR UNTIL ITS CYAN SAFE MARKER RETURNS.";
+  } else if (nearestHazard) {
+    message = "CRACKED PLATFORM AHEAD // STABLE NOW; AMBER WARNINGS GIVE TIME TO LEAVE.";
+  }
+
+  frostHazardStatus.dataset.state = state;
+  if (message !== frostHazardStatusText) {
+    frostHazardStatusText = message;
+    frostHazardStatus.textContent = message;
+  }
+}
+
 function updatePlayer(delta, width, height) {
   if (delta <= 0) return;
 
   const boundedDelta = Math.min(delta, 0.04);
+  levelElapsedTime += boundedDelta;
   const movingLeft = pressedKeys.has("ArrowLeft") || pressedKeys.has("KeyA");
   const movingRight = pressedKeys.has("ArrowRight") || pressedKeys.has("KeyD");
   const moveDirection = Number(movingRight) - Number(movingLeft);
   const worldWidth = getLevelWorldWidth(width);
   const platforms = getWalkways(width, height, worldWidth);
+  const solidPlatforms = platforms.filter(
+    (platform) => platform.hazardState !== "unstable" && platform.hazardState !== "reforming"
+  );
 
   updateHorizontalVelocity(player, moveDirection, boundedDelta);
   const previousX = player.x;
   player.x += player.velocityX * boundedDelta;
-  resolveHorizontalCollisions(player, platforms, previousX);
+  resolveHorizontalCollisions(player, solidPlatforms, previousX);
   resolveWorldBounds(player, worldWidth, height);
 
   const previousY = player.y;
   player.velocityY += physicsConfig.gravity * boundedDelta;
   player.y += player.velocityY * boundedDelta;
-  resolvePlatformCollisions(player, platforms, previousY);
+  resolvePlatformCollisions(player, solidPlatforms, previousY);
   resolveGroundCollision(player, height - 28);
   resolveWorldBounds(player, worldWidth, height);
 
   player.animationTime += boundedDelta;
   updateCamera(width, boundedDelta);
+  updateFrostHazardFeedback(platforms, width);
 }
 
 function handlePlayerKeyDown(event) {
