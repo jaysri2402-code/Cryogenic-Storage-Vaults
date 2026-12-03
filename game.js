@@ -18,6 +18,9 @@ const puzzleConnections = document.querySelector("#puzzle-connections");
 const filamentFeedback = document.querySelector("#filament-feedback");
 const levelStatus = document.querySelector("#level-status");
 const frostHazardStatus = document.querySelector("#frost-hazard-status");
+const interactionPrompt = document.querySelector("#interaction-prompt");
+const interactionFeedback = document.querySelector("#interaction-feedback");
+const filamentPuzzlePanel = document.querySelector(".filament-puzzle");
 const environmentStatus = document.querySelector(".level-footer span:last-child strong");
 const kilnZonesContainer = document.querySelector("#kiln-zones");
 const kilnBankStatus = document.querySelector("#kiln-bank-status");
@@ -34,7 +37,12 @@ let levelActive = false;
 let lastFrameTime = 0;
 let levelElapsedTime = 0;
 let frostHazardStatusText = "";
+let nearbyInteractable = null;
+let interactionPromptText = "";
+let interactionFeedbackTimer = null;
+let storageDoorOpen = false;
 let activePuzzle = null;
+const interactionHighlightTimers = new Map();
 const camera = { x: 0 };
 const pressedKeys = new Set();
 const reboundGame = {
@@ -42,6 +50,7 @@ const reboundGame = {
 };
 const movementKeys = new Set(["ArrowLeft", "KeyA", "ArrowRight", "KeyD"]);
 const jumpKeys = new Set(["Space", "ArrowUp", "KeyW"]);
+const interactionKey = "KeyE";
 const player = {
   x: 0,
   y: 0,
@@ -88,6 +97,7 @@ const kilnZones = kilnZoneConfig.map((zone) => ({
   safeMax: zone.required + 12,
   current: kilnAmbientTemperature,
   circuitActive: false,
+  manualCooling: false,
   phase: "locked",
   coreCondition: 100,
   elements: null,
@@ -301,7 +311,7 @@ const energyProjectileSystem = new EnergyProjectileSystem();
 const filamentPuzzleLevels = {
   1: {
     title: "Frost-Valve Array",
-    instructions: "Route each filament to its matching receiver to activate and regulate its kiln zone.",
+    instructions: "Use E at a receiver to select it and its matching filament, then guide the shot through a bumper rebound. E also opens panels and kiln/core controls.",
     filaments: ["red", "blue", "green", "yellow"],
     receivers: [
       { id: "receiver-01", label: "RECEIVER 01", color: "green" },
@@ -515,24 +525,32 @@ function refreshKilnZoneReadouts() {
         : coreInRange
           ? "stable"
           : "unstable";
-    const coolingLabel = overheating
-      ? "AUTO COOLING // OVER SAFE LIMIT"
-      : zone.phase === "locked"
-        ? "COOLING // CIRCUIT LOCKED"
-        : zone.phase === "heating"
-          ? "HEATING // REGULATOR ACTIVE"
-          : zone.phase === "cooling"
-            ? "AUTO COOLING // RESTORING SETPOINT"
-            : "REGULATED // SAFE-RANGE HOLD";
-    const phaseLabel = overheating
-      ? "OVERHEAT WARNING"
-      : zone.phase === "locked"
-        ? "CIRCUIT OFF"
-        : zone.phase === "heating"
-          ? "HEATING"
-          : zone.phase === "cooling"
-            ? "COOLING"
-            : "REGULATED";
+    const coolingLabel = zone.manualCooling
+      ? "MANUAL COOLING // SAFETY HOLD ENABLED"
+      : overheating
+        ? "AUTO COOLING // OVER SAFE LIMIT"
+        : zone.phase === "locked"
+          ? "COOLING // CIRCUIT LOCKED"
+          : zone.phase === "heating"
+            ? "HEATING // REGULATOR ACTIVE"
+            : zone.phase === "cooling"
+              ? "AUTO COOLING // RESTORING SETPOINT"
+              : "REGULATED // SAFE-RANGE HOLD";
+    const phaseLabel = zone.manualCooling
+      ? zone.current > zone.required
+        ? "MANUAL COOLING"
+        : zone.current < zone.required
+          ? "SETPOINT HOLD // HEATING"
+          : "SETPOINT HOLD"
+      : overheating
+        ? "OVERHEAT WARNING"
+        : zone.phase === "locked"
+          ? "CIRCUIT OFF"
+          : zone.phase === "heating"
+            ? "HEATING"
+            : zone.phase === "cooling"
+              ? "COOLING"
+              : "REGULATED";
 
     elements.card.dataset.state = overheating ? "overheating" : zone.phase;
     elements.state.textContent = phaseLabel;
@@ -595,6 +613,7 @@ function resetKilnZones() {
   for (const zone of kilnZones) {
     zone.current = kilnAmbientTemperature;
     zone.circuitActive = false;
+    zone.manualCooling = false;
     zone.phase = "locked";
     zone.coreCondition = 100;
   }
@@ -615,6 +634,15 @@ function updateKilnZones(delta) {
   for (const zone of kilnZones) {
     if (!zone.circuitActive) {
       zone.current = approach(zone.current, kilnAmbientTemperature, 14 * step);
+    } else if (zone.manualCooling) {
+      zone.current = zone.current > zone.required
+        ? Math.max(zone.required, zone.current - 32 * step)
+        : approach(zone.current, zone.required, 65 * step);
+      zone.phase = zone.current > zone.required
+        ? "cooling"
+        : zone.current < zone.required
+          ? "heating"
+          : "regulated";
     } else if (zone.phase === "heating") {
       zone.current += 65 * step;
       if (zone.current > zone.safeMax) zone.phase = "cooling";
@@ -1292,6 +1320,7 @@ function drawVaultScene(ctx, width, height, timestamp = 0) {
     ctx.save();
     ctx.translate(-camera.x, 0);
     drawWalkways(ctx, width, height, worldWidth, timestamp);
+    drawWorldInteractables(ctx, width, height, worldWidth, timestamp);
     drawPlayer(ctx, timestamp);
     ctx.restore();
     return;
@@ -2068,6 +2097,181 @@ function drawPlatformCracks(ctx, walkway, progress, color) {
   ctx.shadowBlur = 0;
 }
 
+function getWorldInteractables(width, height, worldWidth) {
+  const floorY = height - 28;
+  const interactionY = floorY - 38;
+  const objects = [{
+    id: "pyrometer-panel",
+    type: "pyrometer-panel",
+    label: "PYROMETER CONTROL PANEL",
+    marker: "PYROMETER",
+    x: width * 0.54,
+    y: interactionY,
+    color: "#65dff0",
+  }];
+
+  if (activePuzzle) {
+    activePuzzle.config.receivers.forEach((receiver, index) => {
+      const zone = kilnZones.find((item) => item.receiverId === receiver.id);
+      const baseX = width * (0.96 + index * 0.68);
+      const definition = filamentColors[receiver.color];
+      objects.push({
+        id: receiver.id,
+        type: "receiver",
+        label: `${definition.label} FILAMENT RECEIVER`,
+        marker: `RECEIVER ${index + 1}`,
+        receiver,
+        x: baseX,
+        y: interactionY,
+        color: definition.hex,
+      });
+      objects.push({
+        id: `${receiver.id}-kiln-switch`,
+        type: "kiln-switch",
+        label: `${zone.label} COOLING SWITCH`,
+        marker: zone.label,
+        zone,
+        x: baseX + width * 0.2,
+        y: interactionY,
+        color: zone.manualCooling ? "#78e7ae" : "#ffd15c",
+      });
+      objects.push({
+        id: `${receiver.id}-core-monitor`,
+        type: "core-monitor",
+        label: `${zone.label} ENERGY CORE MONITOR`,
+        marker: `CORE ${index + 1}`,
+        zone,
+        x: baseX + width * 0.4,
+        y: interactionY,
+        color: "#7dd9f5",
+      });
+    });
+  }
+
+  objects.push({
+    id: "cryogenic-storage-door",
+    type: "storage-door",
+    label: "CRYOGENIC STORAGE DOOR",
+    marker: storageDoorOpen ? "DOOR OPEN" : "STORAGE DOOR",
+    x: worldWidth - width * 0.16,
+    y: floorY - 52,
+    width: 64,
+    height: floorY,
+    color: storageDoorOpen ? "#78e7ae" : "#ffbd69",
+  });
+  return objects;
+}
+
+function drawWorldInteractables(ctx, width, height, worldWidth, timestamp) {
+  const floorY = height - 28;
+  for (const object of getWorldInteractables(width, height, worldWidth)) {
+    const isNearby = nearbyInteractable && nearbyInteractable.id === object.id;
+    if (object.type === "storage-door") {
+      drawInteractiveStorageDoor(ctx, object, floorY, isNearby, timestamp);
+      continue;
+    }
+
+    const objectWidth = object.type === "core-monitor" ? 36 : 32;
+    const objectHeight = object.type === "pyrometer-panel" ? 46 : 40;
+    const left = object.x - objectWidth / 2;
+    const top = floorY - objectHeight;
+    ctx.save();
+    ctx.shadowColor = object.color;
+    ctx.shadowBlur = isNearby ? 16 : 6;
+    ctx.fillStyle = "#0a1c27";
+    drawRoundRect(ctx, left, top, objectWidth, objectHeight, 3);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = isNearby ? "#d9fbff" : object.color;
+    ctx.lineWidth = isNearby ? 2 : 1;
+    ctx.stroke();
+    ctx.fillStyle = "rgba(90, 177, 201, 0.18)";
+    ctx.fillRect(left + 4, top + 5, objectWidth - 8, 18);
+
+    if (object.type === "receiver") {
+      ctx.beginPath();
+      ctx.arc(object.x, top + 14, 6, 0, Math.PI * 2);
+      ctx.fillStyle = object.color;
+      ctx.shadowColor = object.color;
+      ctx.shadowBlur = 8;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    } else if (object.type === "kiln-switch") {
+      ctx.fillStyle = object.zone.manualCooling ? "#78e7ae" : "#ffd15c";
+      ctx.fillRect(object.x - 4, top + 9, 8, 10);
+      ctx.fillStyle = "#152b35";
+      ctx.fillRect(object.x - 2, top + (object.zone.manualCooling ? 10 : 14), 4, 3);
+    } else {
+      ctx.fillStyle = object.color;
+      ctx.fillRect(left + 8, top + 10, objectWidth - 16, 2);
+      ctx.fillRect(left + 8, top + 15, objectWidth - 12, 1);
+      ctx.fillRect(left + 8, top + 19, objectWidth - 18, 1);
+    }
+
+    if (object.type === "core-monitor") {
+      const conditionWidth = (objectWidth - 10) * object.zone.coreCondition / 100;
+      ctx.fillStyle = "rgba(163, 205, 217, 0.25)";
+      ctx.fillRect(left + 5, top + 28, objectWidth - 10, 3);
+      ctx.fillStyle = object.color;
+      ctx.fillRect(left + 5, top + 28, conditionWidth, 3);
+    }
+
+    ctx.fillStyle = isNearby ? "#ffffff" : "#c2dfe5";
+    ctx.font = "6px 'DM Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(object.marker, object.x, top - 5);
+    ctx.restore();
+  }
+}
+
+function drawInteractiveStorageDoor(ctx, object, floorY, isNearby, timestamp) {
+  const width = object.width;
+  const height = object.height;
+  const left = object.x - width / 2;
+  const top = floorY - height;
+  ctx.save();
+  ctx.shadowColor = object.color;
+  ctx.shadowBlur = isNearby ? 20 : 8;
+  ctx.fillStyle = "#172d38";
+  ctx.fillRect(left - 5, top - 4, width + 10, height + 4);
+  ctx.fillStyle = storageDoorOpen ? "#06121a" : "#304b57";
+  ctx.fillRect(left, top, width, height);
+  ctx.strokeStyle = isNearby ? "#edfbff" : object.color;
+  ctx.lineWidth = isNearby ? 2 : 1;
+  ctx.strokeRect(left, top, width, height);
+  ctx.shadowBlur = 0;
+
+  if (storageDoorOpen) {
+    const pulse = 0.7 + Math.sin(timestamp * 0.006) * 0.15;
+    ctx.fillStyle = `rgba(101, 223, 240, ${pulse})`;
+    ctx.fillRect(left + 4, top + 4, 5, height - 8);
+    ctx.fillRect(left + width - 9, top + 4, 5, height - 8);
+    ctx.beginPath();
+    ctx.arc(object.x, top + height * 0.5, 12, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(86, 185, 255, 0.46)";
+    ctx.fill();
+  } else {
+    ctx.strokeStyle = "rgba(203, 233, 239, 0.42)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(object.x, top + 4);
+    ctx.lineTo(object.x, floorY - 4);
+    ctx.moveTo(left + 8, top + height * 0.34);
+    ctx.lineTo(left + width - 8, top + height * 0.34);
+    ctx.moveTo(left + 8, top + height * 0.68);
+    ctx.lineTo(left + width - 8, top + height * 0.68);
+    ctx.stroke();
+    ctx.fillStyle = "#ffbd69";
+    ctx.fillRect(left + width - 13, top + height * 0.52, 4, 4);
+  }
+
+  ctx.fillStyle = "#e1f4f7";
+  ctx.font = "7px 'DM Mono', monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(object.marker, object.x, top + 14);
+  ctx.restore();
+}
+
 function drawPlayer(ctx) {
   const walking = player.grounded && Math.abs(player.velocityX) > 1;
   const walkCycle = walking ? Math.sin(player.animationTime * 11) : 0;
@@ -2184,6 +2388,16 @@ function resetPlayer() {
   player.animationTime = 0;
   levelElapsedTime = 0;
   camera.x = 0;
+  nearbyInteractable = null;
+  interactionPromptText = "";
+  interactionPrompt.textContent = "";
+  interactionPrompt.dataset.visible = "false";
+  interactionPrompt.setAttribute("aria-hidden", "true");
+  clearTimeout(interactionFeedbackTimer);
+  interactionFeedbackTimer = null;
+  interactionFeedback.textContent = "";
+  interactionFeedback.dataset.visible = "false";
+  interactionFeedback.setAttribute("aria-hidden", "true");
   frostHazardStatusText = "";
   frostHazardStatus.dataset.state = "safe";
 }
@@ -2324,6 +2538,194 @@ function updateFrostHazardFeedback(walkways, viewportWidth) {
   }
 }
 
+function areAllZonesRegulated() {
+  return kilnZones.every((zone) => (
+    zone.circuitActive
+      && zone.phase === "regulated"
+      && zone.current >= zone.required - 6
+      && zone.current <= zone.required + 6
+  ));
+}
+
+function getInteractionPromptText(object) {
+  if (object.type === "pyrometer-panel") return "E  //  OPEN PYROMETER CONTROL PANEL";
+  if (object.type === "receiver") {
+    if (activePuzzle.connections.has(object.receiver.id)) {
+      return `E  //  ${object.receiver.label} ALREADY ACTIVE`;
+    }
+    if (activePuzzle.selectedReceiverId === object.receiver.id) {
+      return `E  //  ${filamentColors[object.receiver.color].label} ${object.receiver.label} SELECTED // AIM AND LAUNCH`;
+    }
+    return `E  //  SELECT ${filamentColors[object.receiver.color].label} ${object.receiver.label}`;
+  }
+  if (object.type === "kiln-switch") {
+    if (!object.zone.circuitActive) return `E  //  ${object.zone.label} SWITCH LOCKED`;
+    return `E  //  ${object.zone.manualCooling ? "DISABLE" : "ENABLE"} ${object.zone.label} MANUAL COOLING`;
+  }
+  if (object.type === "core-monitor") {
+    return `E  //  VIEW ${object.zone.label} CORE // ${Math.round(object.zone.coreCondition)}% CONDITION`;
+  }
+  if (storageDoorOpen) return "E  //  CLOSE CRYOGENIC STORAGE DOOR";
+  return areAllZonesRegulated()
+    ? "E  //  OPEN CRYOGENIC STORAGE DOOR"
+    : "E  //  STORAGE DOOR SEALED // STABILIZE ALL FOUR CORES";
+}
+
+function updateNearbyInteractable(width, height, worldWidth) {
+  const playerCenter = {
+    x: player.x + player.width / 2,
+    y: player.y + player.height / 2,
+  };
+  let nearest = null;
+  let nearestDistance = Infinity;
+
+  for (const object of getWorldInteractables(width, height, worldWidth)) {
+    const horizontalDistance = Math.abs(playerCenter.x - object.x);
+    const verticalDistance = Math.abs(playerCenter.y - object.y);
+    if (horizontalDistance > 88 || verticalDistance > 84) continue;
+    const distance = horizontalDistance * horizontalDistance
+      + verticalDistance * verticalDistance * 1.4;
+    if (distance < nearestDistance) {
+      nearest = object;
+      nearestDistance = distance;
+    }
+  }
+
+  nearbyInteractable = nearest;
+  const prompt = nearest ? getInteractionPromptText(nearest) : "";
+  if (prompt !== interactionPromptText) {
+    interactionPromptText = prompt;
+    interactionPrompt.textContent = prompt;
+    interactionPrompt.dataset.visible = String(Boolean(prompt));
+    interactionPrompt.setAttribute("aria-hidden", String(!prompt));
+  }
+}
+
+function showInteractionFeedback(message, state = "info") {
+  clearTimeout(interactionFeedbackTimer);
+  interactionFeedback.textContent = message;
+  interactionFeedback.dataset.state = state;
+  interactionFeedback.dataset.visible = "true";
+  interactionFeedback.setAttribute("aria-hidden", "false");
+  interactionFeedbackTimer = setTimeout(() => {
+    interactionFeedback.dataset.visible = "false";
+    interactionFeedback.setAttribute("aria-hidden", "true");
+    interactionFeedbackTimer = null;
+  }, 3600);
+}
+
+function highlightInteractionTarget(target) {
+  if (!target) return;
+  const existingTimer = interactionHighlightTimers.get(target);
+  if (existingTimer) clearTimeout(existingTimer);
+  target.dataset.interactionActive = "true";
+  const timer = setTimeout(() => {
+    delete target.dataset.interactionActive;
+    interactionHighlightTimers.delete(target);
+  }, 1100);
+  interactionHighlightTimers.set(target, timer);
+}
+
+function focusInteractionPanel(target) {
+  if (!target) return;
+  target.scrollIntoView({
+    behavior: motionEnabled ? "smooth" : "auto",
+    block: "center",
+  });
+  highlightInteractionTarget(target);
+  canvas.focus({ preventScroll: true });
+}
+
+function interactWithReceiver(object) {
+  const receiver = object.receiver;
+  if (activePuzzle.connections.has(receiver.id)) {
+    showInteractionFeedback(`${receiver.label} IS ALREADY ACTIVE.`, "success");
+    return;
+  }
+  if (energyProjectileSystem.hasActiveProjectiles) {
+    showInteractionFeedback("PROJECTILE IN FLIGHT // WAIT FOR THE RECEIVER INTERLOCK.", "warning");
+    return;
+  }
+  if (!activePuzzle.selectedColor) selectFilament(receiver.color);
+  routeFilament(receiver.id);
+  if (activePuzzle.selectedReceiverId === receiver.id) {
+    focusInteractionPanel(filamentPuzzlePanel);
+    showInteractionFeedback(`${receiver.label} SELECTED // GUIDE THE MATCHING FILAMENT THROUGH A REBOUND.`, "success");
+  }
+}
+
+function toggleKilnCoolingSwitch(zone) {
+  if (!zone.circuitActive) {
+    showInteractionFeedback(`${zone.label} SWITCH LOCKED // ACTIVATE ITS MATCHING RECEIVER FIRST.`, "warning");
+    return;
+  }
+
+  zone.manualCooling = !zone.manualCooling;
+  zone.phase = zone.manualCooling
+    ? zone.current > zone.required
+      ? "cooling"
+      : zone.current < zone.required
+        ? "heating"
+        : "regulated"
+    : zone.current > zone.safeMax
+      ? "cooling"
+      : zone.current < zone.required
+        ? "heating"
+        : "regulated";
+  refreshKilnZoneReadouts();
+  focusInteractionPanel(zone.elements && zone.elements.card);
+  showInteractionFeedback(
+    `${zone.label} MANUAL COOLING ${zone.manualCooling ? "ENABLED // SETPOINT PROTECTED" : "DISABLED // AUTO REGULATION RESTORED"}.`,
+    zone.manualCooling ? "success" : "info"
+  );
+}
+
+function inspectEnergyCore(zone) {
+  const safeRange = getCoreSafeRange(zone);
+  const inRange = zone.current >= safeRange.min && zone.current <= safeRange.max;
+  const state = !zone.circuitActive
+    ? "CRYO-STABLE"
+    : zone.current > safeRange.max
+      ? "OVERHEATING"
+      : inRange
+        ? "STABLE"
+        : zone.current < safeRange.min
+          ? "BELOW SAFE RANGE"
+          : "UNSTABLE";
+  const message = `${zone.label} CORE // ${state} // ${Math.round(zone.coreCondition)}% CONDITION // ${zone.current.toFixed(1)}°C.`;
+  if (zone.elements) focusInteractionPanel(zone.elements.card);
+  showInteractionFeedback(message, inRange ? "success" : "warning");
+}
+
+function interactWithStorageDoor() {
+  if (!storageDoorOpen && !areAllZonesRegulated()) {
+    showInteractionFeedback("STORAGE DOOR SEALED // ACTIVATE ALL RECEIVERS AND STABILIZE ALL FOUR CORES.", "warning");
+    return;
+  }
+  storageDoorOpen = !storageDoorOpen;
+  showInteractionFeedback(
+    storageDoorOpen ? "CRYOGENIC STORAGE DOOR OPEN // VAULT ACCESS GRANTED." : "CRYOGENIC STORAGE DOOR SEALED.",
+    storageDoorOpen ? "success" : "info"
+  );
+}
+
+function interactWithNearbyObject() {
+  if (!nearbyInteractable) return;
+  const object = nearbyInteractable;
+  if (object.type === "pyrometer-panel") {
+    focusInteractionPanel(filamentPuzzlePanel);
+    showInteractionFeedback("PYROMETER CONTROL PANEL OPEN // SELECT A FILAMENT AND TARGET; A REBOUND IS REQUIRED.", "success");
+  } else if (object.type === "receiver") {
+    interactWithReceiver(object);
+  } else if (object.type === "kiln-switch") {
+    toggleKilnCoolingSwitch(object.zone);
+  } else if (object.type === "core-monitor") {
+    inspectEnergyCore(object.zone);
+  } else if (object.type === "storage-door") {
+    interactWithStorageDoor();
+  }
+}
+
 function updatePlayer(delta, width, height) {
   if (delta <= 0) return;
 
@@ -2337,11 +2739,22 @@ function updatePlayer(delta, width, height) {
   const solidPlatforms = platforms.filter(
     (platform) => platform.hazardState !== "unstable" && platform.hazardState !== "reforming"
   );
+  const closedDoorSolids = storageDoorOpen
+    ? []
+    : getWorldInteractables(width, height, worldWidth)
+      .filter((object) => object.type === "storage-door")
+      .map((door) => ({
+        x: door.x - door.width / 2,
+        y: height - 28 - door.height,
+        width: door.width,
+        height: door.height,
+      }));
+  const horizontalSolids = solidPlatforms.concat(closedDoorSolids);
 
   updateHorizontalVelocity(player, moveDirection, boundedDelta);
   const previousX = player.x;
   player.x += player.velocityX * boundedDelta;
-  resolveHorizontalCollisions(player, solidPlatforms, previousX);
+  resolveHorizontalCollisions(player, horizontalSolids, previousX);
   resolveWorldBounds(player, worldWidth, height);
 
   const previousY = player.y;
@@ -2354,12 +2767,18 @@ function updatePlayer(delta, width, height) {
   player.animationTime += boundedDelta;
   updateCamera(width, boundedDelta);
   updateFrostHazardFeedback(platforms, width);
+  updateNearbyInteractable(width, height, worldWidth);
 }
 
 function handlePlayerKeyDown(event) {
-  if (!levelActive) return;
+  if (!levelActive || gameDialog.open) return;
   if (event.target instanceof Element
-    && event.target.closest("#filament-puzzle button, input, select, textarea, [contenteditable='true']")) return;
+    && event.target.closest("button, a, input, select, textarea, [contenteditable='true']")) return;
+  if (event.code === interactionKey) {
+    event.preventDefault();
+    if (!event.repeat) interactWithNearbyObject();
+    return;
+  }
   if (movementKeys.has(event.code) || jumpKeys.has(event.code)) event.preventDefault();
 
   if (jumpKeys.has(event.code) && !pressedKeys.has(event.code) && player.grounded) {
@@ -2479,11 +2898,12 @@ function openHelp() {
       <li>Select <strong>Play Game</strong> to read the recovered briefing.</li>
       <li>Press <strong>Start Mission</strong> to enter Cryo Bay A.</li>
       <li>Move with <strong>A/D</strong> or the arrow keys; jump with <strong>Space</strong>, <strong>W</strong>, or Up.</li>
+      <li>Press <strong>E</strong> near a lit object to use pyrometer panels, receivers, kiln switches, core monitors, and storage doors.</li>
       <li>Use <strong>Level Selection</strong> to access unlocked sectors.</li>
       <li><strong>Continue</strong> returns to your latest locally saved level.</li>
       <li>Adjust motion and contrast from <strong>Settings</strong>.</li>
     </ol>
-    <p class="dialog-note">Select each filament and its matching receiver, rotate the bumper until the trajectory preview locks, then launch. Every receiver requires an indirect rebound; matching circuits heat their kilns into the safe band, and the automatic cooler handles thermal overshoot.</p>`
+    <p class="dialog-note">Select each filament and its matching receiver, rotate the bumper until the trajectory preview locks, then launch. Every receiver requires an indirect rebound; the kiln switch can enable manual cooling, and the storage door unlocks when all four zones are regulated.</p>`
   );
 }
 
@@ -2509,6 +2929,7 @@ function startLevel(level, isContinue = false) {
   }
 
   gameDialog.close();
+  storageDoorOpen = false;
   reboundGame.angle = 0;
   energyProjectileSystem.reset();
   bumperAngleInput.value = "0";

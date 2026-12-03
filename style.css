@@ -883,6 +883,19 @@ body {
   scrollbar-color: rgba(99, 205, 222, 0.48) rgba(5, 23, 34, 0.5);
 }
 
+.interaction-hud {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 30;
+  width: min(530px, calc(100vw - 24px));
+  margin: 0 auto;
+  display: grid;
+  gap: 0;
+  pointer-events: none;
+}
+
   .mission-view {
     position: relative;
     z-index: 1;
@@ -2005,6 +2018,52 @@ body {
   background: rgba(54, 22, 27, 0.82);
 }
 
+.interaction-prompt,
+.interaction-feedback {
+  max-width: 530px;
+  max-height: 0;
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  border-left: 2px solid #65dff0;
+  background: rgba(5, 22, 32, 0.86);
+  color: #c3f6fa;
+  font: 700 9px/1.5 "DM Mono", monospace;
+  letter-spacing: 0.045em;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: max-height 180ms ease, margin 180ms ease, padding 180ms ease, opacity 180ms ease, transform 180ms ease;
+}
+
+.interaction-prompt[data-visible="true"],
+.interaction-feedback[data-visible="true"] {
+  max-height: 72px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.interaction-feedback[data-state="warning"] {
+  border-color: #ffb25f;
+  color: #ffd099;
+}
+
+.interaction-feedback[data-state="success"] {
+  border-color: #78e7ae;
+  color: #b7f5cb;
+}
+
+.filament-puzzle[data-interaction-active="true"],
+.kiln-zone[data-interaction-active="true"] {
+  animation: interaction-focus 900ms ease-out;
+}
+
+@keyframes interaction-focus {
+  0% { box-shadow: 0 0 0 2px rgba(101, 223, 240, 0.85), 0 0 24px rgba(101, 223, 240, 0.55); }
+  100% { box-shadow: 0 0 0 0 rgba(101, 223, 240, 0), 0 0 0 rgba(101, 223, 240, 0); }
+}
+
   .control-hint {
     margin: 18px 0 0;
     display: flex;
@@ -2271,6 +2330,13 @@ body {
   transition-duration: 0.01ms !important;
 }
 
+.menu-screen-reduce-motion ~ .interaction-hud,
+.menu-screen-reduce-motion ~ .interaction-hud * {
+  animation: none !important;
+  scroll-behavior: auto !important;
+  transition: none !important;
+}
+
 .game-app.is-playing #game-canvas {
   opacity: 1;
 }
@@ -2511,6 +2577,16 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .menu-backdrop::after {
     animation: none;
+  }
+
+  .filament-puzzle[data-interaction-active="true"],
+  .kiln-zone[data-interaction-active="true"] {
+    animation: none;
+  }
+
+  .interaction-prompt,
+  .interaction-feedback {
+    transition: none;
   }
 
   .kiln-core-icon::before,
