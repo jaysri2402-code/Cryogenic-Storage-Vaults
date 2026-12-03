@@ -33,9 +33,6 @@ const camera = { x: 0 };
 const pressedKeys = new Set();
 const reboundGame = {
   angle: 0,
-  projectile: null,
-  trail: [],
-  sparks: [],
 };
 const movementKeys = new Set(["ArrowLeft", "KeyA", "ArrowRight", "KeyD"]);
 const jumpKeys = new Set(["Space", "ArrowUp", "KeyW"]);
@@ -63,6 +60,211 @@ const filamentColors = {
   green: { label: "GREEN", hex: "#65e98b", glow: "rgba(101, 233, 139, 0.72)" },
   yellow: { label: "YELLOW", hex: "#ffd15c", glow: "rgba(255, 209, 92, 0.72)" },
 };
+
+class EnergyProjectile {
+  constructor(color, targetReceiverId, origin, speed = 360) {
+    const definition = filamentColors[color];
+    if (!definition) throw new Error(`Unknown energy projectile color: ${color}`);
+    if (!targetReceiverId) throw new Error("Energy projectiles require a target receiver.");
+    if (!Number.isFinite(speed) || speed <= 0) {
+      throw new RangeError("Energy projectile speed must be greater than zero.");
+    }
+
+    this.color = color;
+    this.colorHex = definition.hex;
+    this.glow = definition.glow;
+    this.targetReceiverId = targetReceiverId;
+    this.x = origin.x;
+    this.y = origin.y;
+    this.velocityX = speed;
+    this.velocityY = 0;
+    this.speed = speed;
+    this.bounced = false;
+    this.active = true;
+    this.trail = [];
+  }
+
+  addTrailPoint(point) {
+    this.trail.push({ x: point.x, y: point.y, life: 1 });
+  }
+}
+
+class EnergyProjectileSystem {
+  constructor() {
+    this.projectiles = [];
+    this.sparks = [];
+  }
+
+  get hasActiveProjectiles() {
+    return this.projectiles.some((projectile) => projectile.active);
+  }
+
+  get activeProjectile() {
+    return this.projectiles.find((projectile) => projectile.active) || null;
+  }
+
+  launch(color, targetReceiverId, origin, speed = 360) {
+    const projectile = new EnergyProjectile(color, targetReceiverId, origin, speed);
+    this.projectiles.push(projectile);
+    return projectile;
+  }
+
+  reset() {
+    this.projectiles = [];
+    this.sparks = [];
+  }
+
+  addImpactSparks(point, color) {
+    const definition = filamentColors[color];
+    for (let index = 0; index < 12; index += 1) {
+      const angle = index * Math.PI / 6;
+      const speed = 26 + index % 3 * 12;
+      this.sparks.push({
+        x: point.x,
+        y: point.y,
+        velocityX: Math.cos(angle) * speed,
+        velocityY: Math.sin(angle) * speed,
+        life: 1,
+        color: definition.hex,
+        glow: definition.glow,
+      });
+    }
+  }
+
+  update(delta, layout, onReceiverHit, onMiss) {
+    for (const projectile of this.projectiles) {
+      projectile.trail = projectile.trail.filter((particle) => {
+        particle.life -= delta * 1.35;
+        return particle.life > 0;
+      });
+    }
+    this.projectiles = this.projectiles.filter(
+      (projectile) => projectile.active || projectile.trail.length > 0
+    );
+    for (const spark of this.sparks) {
+      spark.life -= delta * 2.2;
+      spark.x += spark.velocityX * delta;
+      spark.y += spark.velocityY * delta;
+    }
+    this.sparks = this.sparks.filter((spark) => spark.life > 0);
+
+    if (delta <= 0) return;
+    for (const projectile of this.projectiles) {
+      if (!projectile.active) continue;
+
+      let remainingDistance = projectile.speed * delta;
+      let collisions = 0;
+      while (remainingDistance > 0.01 && collisions < 4 && projectile.active) {
+        const speed = Math.hypot(projectile.velocityX, projectile.velocityY);
+        const direction = {
+          x: projectile.velocityX / speed,
+          y: projectile.velocityY / speed,
+        };
+        const start = { x: projectile.x, y: projectile.y };
+        let nearestBumperHit = null;
+        for (const bumper of layout.bumpers) {
+          const hit = raySegmentIntersection(
+            start,
+            direction,
+            bumper.first,
+            bumper.second
+          );
+          if (hit && hit.distance > 0.001
+            && (!nearestBumperHit || hit.distance < nearestBumperHit.distance)) {
+            nearestBumperHit = { ...hit, bumper };
+          }
+        }
+
+        const stepDistance = nearestBumperHit
+          ? Math.min(remainingDistance, nearestBumperHit.distance)
+          : remainingDistance;
+        const end = {
+          x: start.x + direction.x * stepDistance,
+          y: start.y + direction.y * stepDistance,
+        };
+        let nearestReceiverHit = null;
+        for (const receiver of layout.receivers) {
+          const hit = segmentCircleIntersection(start, end, receiver);
+          if (hit && (!nearestReceiverHit || hit.fraction < nearestReceiverHit.fraction)) {
+            nearestReceiverHit = { ...hit, receiver };
+          }
+        }
+        if (nearestReceiverHit) {
+          projectile.x = nearestReceiverHit.point.x;
+          projectile.y = nearestReceiverHit.point.y;
+          projectile.addTrailPoint(nearestReceiverHit.point);
+          projectile.active = false;
+          this.addImpactSparks(nearestReceiverHit.point, projectile.color);
+          onReceiverHit(nearestReceiverHit.receiver, projectile);
+          break;
+        }
+
+        projectile.x = end.x;
+        projectile.y = end.y;
+        projectile.addTrailPoint(end);
+        if (nearestBumperHit && nearestBumperHit.distance <= remainingDistance) {
+          remainingDistance -= nearestBumperHit.distance;
+          const bumperAngle = nearestBumperHit.bumper.angle;
+          const reflected = reflectDirection(direction, bumperAngle);
+          projectile.velocityX = reflected.x * projectile.speed;
+          projectile.velocityY = reflected.y * projectile.speed;
+          projectile.bounced = true;
+          this.addImpactSparks(nearestBumperHit.point, projectile.color);
+          collisions += 1;
+          continue;
+        }
+        remainingDistance = 0;
+      }
+
+      if (projectile.active
+        && (projectile.x > layout.width || projectile.y < 0 || projectile.y > layout.height)) {
+        projectile.active = false;
+        onMiss(projectile);
+      }
+    }
+  }
+
+  draw(ctx) {
+    for (const projectile of this.projectiles) {
+      for (const particle of projectile.trail) {
+        ctx.globalAlpha = particle.life * 0.7;
+        ctx.beginPath();
+        ctx.arc(particle.x, particle.y, 2 + particle.life * 2, 0, Math.PI * 2);
+        ctx.fillStyle = projectile.colorHex;
+        ctx.shadowColor = projectile.glow;
+        ctx.shadowBlur = 9;
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    for (const spark of this.sparks) {
+      ctx.globalAlpha = spark.life;
+      ctx.fillStyle = spark.color;
+      ctx.shadowColor = spark.glow;
+      ctx.shadowBlur = 7;
+      ctx.fillRect(spark.x, spark.y, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+    for (const projectile of this.projectiles) {
+      if (!projectile.active) continue;
+      ctx.beginPath();
+      ctx.arc(projectile.x, projectile.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = projectile.colorHex;
+      ctx.shadowColor = projectile.glow;
+      ctx.shadowBlur = 16;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(projectile.x, projectile.y, 1.6, 0, Math.PI * 2);
+      ctx.fillStyle = "#efffff";
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+}
+
+const energyProjectileSystem = new EnergyProjectileSystem();
+
 const filamentPuzzleLevels = {
   1: {
     title: "Frost-Valve Array",
@@ -188,7 +390,7 @@ function renderFilamentPuzzle(puzzle) {
 }
 
 function updateFilamentPuzzleDisplay(puzzle) {
-  const projectileActive = Boolean(reboundGame.projectile);
+  const projectileActive = energyProjectileSystem.hasActiveProjectiles;
   for (const [color, button] of puzzle.sourceButtons) {
     const connected = puzzle.completedColors.has(color);
     const selected = puzzle.selectedColor === color;
@@ -272,7 +474,8 @@ function renderFilamentConnections(puzzle) {
 }
 
 function selectFilament(color) {
-  if (!activePuzzle || activePuzzle.completedColors.has(color) || reboundGame.projectile) return;
+  if (!activePuzzle || activePuzzle.completedColors.has(color)
+    || energyProjectileSystem.hasActiveProjectiles) return;
   activePuzzle.selectedColor = activePuzzle.selectedColor === color ? null : color;
   updateFilamentPuzzleDisplay(activePuzzle);
   updateReboundControls();
@@ -291,7 +494,7 @@ function selectFilament(color) {
 }
 
 function routeFilament(receiverId) {
-  if (!activePuzzle || reboundGame.projectile) return;
+  if (!activePuzzle || energyProjectileSystem.hasActiveProjectiles) return;
   const receiver = activePuzzle.config.receivers.find((item) => item.id === receiverId);
   if (!receiver || activePuzzle.connections.has(receiverId)) return;
   if (!activePuzzle.selectedColor) {
@@ -311,19 +514,23 @@ function routeFilament(receiverId) {
   setReboundAimStatus();
 }
 
-function completeFilamentRoute(receiverId) {
-  if (!activePuzzle || !activePuzzle.selectedColor) return;
+function completeFilamentRoute(receiverId, projectileColor, targetReceiverId) {
+  if (!activePuzzle || !Object.prototype.hasOwnProperty.call(filamentColors, projectileColor)) return;
   const receiver = activePuzzle.config.receivers.find((item) => item.id === receiverId);
   if (!receiver || activePuzzle.connections.has(receiverId)) return;
-  const color = activePuzzle.selectedColor;
+  const color = projectileColor;
   const receiverButton = activePuzzle.receiverButtons.get(receiverId);
-  if (receiver.color !== color) {
+  if (receiver.color !== color || receiverId !== targetReceiverId) {
     receiverButton.dataset.state = "warning";
     activePuzzle.warningConnections.set(receiverId, color);
     reboundStatus.dataset.state = "warning";
-    reboundStatus.textContent = `${receiver.label} REJECTED THE ${filamentColors[color].label} FILAMENT. SELECT ITS MATCHING RECEIVER.`;
+    reboundStatus.textContent = receiver.color !== color
+      ? `${receiver.label} REJECTED THE ${filamentColors[color].label} FILAMENT. SELECT ITS MATCHING RECEIVER.`
+      : `SHOT REACHED ${receiver.label} INSTEAD OF THE SELECTED TARGET. RETUNE AND RETRY.`;
     filamentFeedback.dataset.state = "warning";
-    filamentFeedback.textContent = `${filamentColors[color].label} filament rejected. This receiver requires ${filamentColors[receiver.color].label}.`;
+    filamentFeedback.textContent = receiver.color !== color
+      ? `${filamentColors[color].label} filament rejected. This receiver requires ${filamentColors[receiver.color].label}.`
+      : `Projectile reached ${receiver.label} instead of the selected receiver.`;
     clearTimeout(activePuzzle.warningTimers.get(receiverId));
     const puzzle = activePuzzle;
     const timer = setTimeout(() => {
@@ -342,7 +549,7 @@ function completeFilamentRoute(receiverId) {
   activePuzzle.completedColors.add(color);
   activePuzzle.connections.set(receiverId, color);
   activePuzzle.warningConnections.delete(receiverId);
-  activePuzzle.selectedColor = null;
+  if (activePuzzle.selectedColor === color) activePuzzle.selectedColor = null;
   activePuzzle.selectedReceiverId = null;
   clearTimeout(activePuzzle.warningTimers.get(receiverId));
   updateFilamentPuzzleDisplay(activePuzzle);
@@ -387,14 +594,18 @@ function getReboundLayout(width, height) {
   const offsetX = Math.cos(angle) * halfLength;
   const offsetY = Math.sin(angle) * halfLength;
   const receiverRows = [0.23, 0.41, 0.59, 0.77];
+  const bumper = {
+    center,
+    first: { x: center.x - offsetX, y: center.y - offsetY },
+    second: { x: center.x + offsetX, y: center.y + offsetY },
+    angle,
+  };
   return {
+    width,
+    height,
     source: { x: width * 0.09, y: height * 0.5 },
-    bumper: {
-      center,
-      first: { x: center.x - offsetX, y: center.y - offsetY },
-      second: { x: center.x + offsetX, y: center.y + offsetY },
-      angle,
-    },
+    bumper,
+    bumpers: [bumper],
     receivers: activePuzzle.config.receivers.map((receiver, index) => ({
       ...receiver,
       x: width * 0.91,
@@ -587,8 +798,11 @@ function drawReboundPuzzle() {
   ctx.lineJoin = "round";
   ctx.setLineDash([5, 6]);
   ctx.lineWidth = 2;
-  ctx.strokeStyle = matchingTarget ? "#7cf2a1" : "#6ce4f2";
-  ctx.shadowColor = matchingTarget ? "#71f29a" : "#48d9ec";
+  const selectedColor = activePuzzle.selectedColor
+    ? filamentColors[activePuzzle.selectedColor]
+    : null;
+  ctx.strokeStyle = matchingTarget ? "#7cf2a1" : selectedColor ? selectedColor.hex : "#6ce4f2";
+  ctx.shadowColor = matchingTarget ? "#71f29a" : selectedColor ? selectedColor.glow : "#48d9ec";
   ctx.shadowBlur = 9;
   ctx.beginPath();
   trace.points.forEach((point, index) => {
@@ -620,35 +834,7 @@ function drawReboundPuzzle() {
     ctx.fill();
   }
 
-  for (const particle of reboundGame.trail) {
-    ctx.globalAlpha = particle.life * 0.7;
-    ctx.beginPath();
-    ctx.arc(particle.x, particle.y, 2 + particle.life * 2, 0, Math.PI * 2);
-    ctx.fillStyle = particle.color;
-    ctx.shadowColor = particle.color;
-    ctx.shadowBlur = 9;
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  ctx.shadowBlur = 0;
-
-  for (const spark of reboundGame.sparks) {
-    ctx.globalAlpha = spark.life;
-    ctx.fillStyle = "#bdfaff";
-    ctx.fillRect(spark.x, spark.y, 2, 2);
-  }
-  ctx.globalAlpha = 1;
-
-  const projectile = reboundGame.projectile;
-  if (projectile) {
-    ctx.beginPath();
-    ctx.arc(projectile.x, projectile.y, 5, 0, Math.PI * 2);
-    ctx.fillStyle = "#efffff";
-    ctx.shadowColor = "#59e9ff";
-    ctx.shadowBlur = 16;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-  }
+  energyProjectileSystem.draw(ctx);
 
   ctx.fillStyle = "rgba(160, 198, 208, 0.68)";
   ctx.font = "7px 'DM Mono', monospace";
@@ -667,8 +853,8 @@ function drawReboundPuzzle() {
 
 function updateReboundControls() {
   if (!activePuzzle) return;
-  bumperAngleInput.disabled = Boolean(reboundGame.projectile);
-  launchProjectileButton.disabled = Boolean(reboundGame.projectile)
+  bumperAngleInput.disabled = energyProjectileSystem.hasActiveProjectiles;
+  launchProjectileButton.disabled = energyProjectileSystem.hasActiveProjectiles
     || !activePuzzle.selectedColor
     || !activePuzzle.selectedReceiverId;
   bumperAngleReadout.textContent = `${reboundGame.angle}°`;
@@ -712,113 +898,35 @@ function segmentCircleIntersection(start, end, receiver) {
   };
 }
 
-function createReboundSparks(point) {
-  for (let index = 0; index < 12; index += 1) {
-    const angle = index * Math.PI / 6;
-    const speed = 26 + index % 3 * 12;
-    reboundGame.sparks.push({
-      x: point.x,
-      y: point.y,
-      velocityX: Math.cos(angle) * speed,
-      velocityY: Math.sin(angle) * speed,
-      life: 1,
-    });
-  }
-}
-
-function finishProjectileAtReceiver(receiver) {
+function finishProjectileAtReceiver(receiver, projectile) {
   if (!activePuzzle) return;
-  if (!reboundGame.projectile.bounced) {
+  if (!projectile.bounced) {
     reboundStatus.dataset.state = "warning";
     reboundStatus.textContent = "DIRECT CONTACT REJECTED // THE PROJECTILE MUST REBOUND FIRST.";
     filamentFeedback.dataset.state = "warning";
     filamentFeedback.textContent = "Receiver interlock requires an indirect rebound.";
   } else {
-    createReboundSparks({ x: receiver.x, y: receiver.y });
-    completeFilamentRoute(receiver.id);
+    completeFilamentRoute(receiver.id, projectile.color, projectile.targetReceiverId);
   }
-  reboundGame.projectile = null;
   updateFilamentPuzzleDisplay(activePuzzle);
   updateReboundControls();
 }
 
-function updateReboundProjectile(delta) {
-  for (const particle of reboundGame.trail) particle.life -= delta * 1.35;
-  reboundGame.trail = reboundGame.trail.filter((particle) => particle.life > 0);
-  for (const spark of reboundGame.sparks) {
-    spark.life -= delta * 2.2;
-    spark.x += spark.velocityX * delta;
-    spark.y += spark.velocityY * delta;
-  }
-  reboundGame.sparks = reboundGame.sparks.filter((spark) => spark.life > 0);
-
-  const projectile = reboundGame.projectile;
-  if (!projectile || delta <= 0) return;
+function updateEnergyProjectiles(delta) {
   const bounds = reboundCanvas.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   const layout = getReboundLayout(bounds.width, bounds.height);
-  let remainingDistance = projectile.speed * delta;
-
-  if (!projectile.bounced) {
-    const speed = Math.hypot(projectile.velocityX, projectile.velocityY);
-    const intersection = raySegmentIntersection(
-      { x: projectile.x, y: projectile.y },
-      { x: projectile.velocityX / speed, y: projectile.velocityY / speed },
-      layout.bumper.first,
-      layout.bumper.second
-    );
-    if (intersection && intersection.distance <= remainingDistance) {
-      projectile.x = intersection.point.x;
-      projectile.y = intersection.point.y;
-      remainingDistance -= intersection.distance;
-      const direction = reflectDirection(
-        { x: projectile.velocityX / speed, y: projectile.velocityY / speed },
-        layout.bumper.angle
-      );
-      projectile.velocityX = direction.x * projectile.speed;
-      projectile.velocityY = direction.y * projectile.speed;
-      projectile.bounced = true;
-      createReboundSparks(intersection.point);
+  energyProjectileSystem.update(
+    delta,
+    layout,
+    (receiver, projectile) => finishProjectileAtReceiver(receiver, projectile),
+    () => {
+      reboundStatus.dataset.state = "warning";
+      reboundStatus.textContent = "SHOT MISSED // RETUNE THE BUMPER AND TRY AGAIN.";
+      if (activePuzzle) updateFilamentPuzzleDisplay(activePuzzle);
+      updateReboundControls();
     }
-  }
-
-  const speed = Math.hypot(projectile.velocityX, projectile.velocityY);
-  const start = { x: projectile.x, y: projectile.y };
-  const end = {
-    x: start.x + projectile.velocityX / speed * remainingDistance,
-    y: start.y + projectile.velocityY / speed * remainingDistance,
-  };
-  if (projectile.bounced) {
-    let nearestHit = null;
-    for (const receiver of layout.receivers) {
-      const hit = segmentCircleIntersection(start, end, receiver);
-      if (hit && (!nearestHit || hit.fraction < nearestHit.fraction)) {
-        nearestHit = { ...hit, receiver };
-      }
-    }
-    if (nearestHit) {
-      projectile.x = nearestHit.point.x;
-      projectile.y = nearestHit.point.y;
-      reboundGame.trail.push({ ...nearestHit.point, life: 1, color: "#bdfaff" });
-      finishProjectileAtReceiver(nearestHit.receiver);
-      return;
-    }
-  }
-
-  projectile.x = end.x;
-  projectile.y = end.y;
-  reboundGame.trail.push({
-    x: projectile.x,
-    y: projectile.y,
-    life: 1,
-    color: projectile.bounced ? "#76edff" : "#c2faff",
-  });
-  if (projectile.x > bounds.width || projectile.y < 0 || projectile.y > bounds.height) {
-    reboundGame.projectile = null;
-    reboundStatus.dataset.state = "warning";
-    reboundStatus.textContent = "SHOT MISSED // RETUNE THE BUMPER AND TRY AGAIN.";
-    updateReboundControls();
-  }
+  );
 }
 
 function resizeCanvas() {
@@ -1720,9 +1828,9 @@ function animate(timestamp) {
   const delta = lastFrameTime ? Math.min((timestamp - lastFrameTime) / 1000, 0.04) : 0;
   lastFrameTime = timestamp;
 
+  if (levelActive) updatePlayer(delta, bounds.width, bounds.height);
   if (levelActive) {
-    updatePlayer(delta, bounds.width, bounds.height);
-    updateReboundProjectile(delta);
+    updateEnergyProjectiles(delta);
     drawReboundPuzzle();
   }
   drawVaultScene(context, bounds.width, bounds.height, motionEnabled ? timestamp : 0);
@@ -1850,9 +1958,7 @@ function startLevel(level, isContinue = false) {
 
   gameDialog.close();
   reboundGame.angle = 0;
-  reboundGame.projectile = null;
-  reboundGame.trail = [];
-  reboundGame.sparks = [];
+  energyProjectileSystem.reset();
   bumperAngleInput.value = "0";
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = "SELECT A FILAMENT AND RECEIVER TO BEGIN AIMING.";
@@ -1961,21 +2067,17 @@ bumperAngleInput.addEventListener("input", () => {
 });
 
 launchProjectileButton.addEventListener("click", () => {
-  if (!activePuzzle || reboundGame.projectile
+  if (!activePuzzle || energyProjectileSystem.hasActiveProjectiles
     || !activePuzzle.selectedColor
     || !activePuzzle.selectedReceiverId) return;
   const bounds = reboundCanvas.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   const source = getReboundLayout(bounds.width, bounds.height).source;
-  reboundGame.projectile = {
-    x: source.x,
-    y: source.y,
-    velocityX: 360,
-    velocityY: 0,
-    speed: 360,
-    bounced: false,
-  };
-  reboundGame.trail = [];
+  energyProjectileSystem.launch(
+    activePuzzle.selectedColor,
+    activePuzzle.selectedReceiverId,
+    source
+  );
   reboundStatus.dataset.state = "idle";
   reboundStatus.textContent = "ENERGY PROJECTILE IN FLIGHT // TRACKING REBOUND.";
   filamentFeedback.dataset.state = "idle";
