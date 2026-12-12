@@ -5461,6 +5461,7 @@ function startLevel(level, isContinue = false, resumeSnapshot = null) {
   progressAutosaveElapsed = 0;
   storageDoorOpen = false;
   activeLevelConfig = config;
+  resetAbilities();
   securitySystem.reset(config.security || null);
   securityFeedbackTimer = 0;
   collectibleEffects.length = 0;
