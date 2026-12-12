@@ -1109,7 +1109,9 @@ function updateKilnZones(delta) {
 
     const coreRange = getCoreSafeRange(zone);
     const coreInRange = zone.current >= coreRange.min && zone.current <= coreRange.max;
-    if (zone.circuitActive && !coreInRange) {
+    if (isAbilityActive("coreStabilization")) {
+      zone.coreCondition = Math.min(100, zone.coreCondition + 6 * step);
+    } else if (zone.circuitActive && !coreInRange) {
       zone.coreCondition = Math.max(
         0,
         zone.coreCondition - (zone.current > coreRange.max ? 8 : 2.5) * step
@@ -2897,6 +2899,14 @@ function updateSecuritySystem(delta, viewportWidth, viewportHeight, worldWidth) 
 }
 
 function getFrostHazardState(walkwayIndex) {
+  if (isAbilityActive("frostProtection")) {
+    return {
+      isHazard: false,
+      hazardState: "safe",
+      hazardProgress: 0,
+      hazardSecondsRemaining: 0,
+    };
+  }
   const hazardConfig = activeLevelConfig && activeLevelConfig.hazards;
   if (!hazardConfig) {
     return {
@@ -3272,6 +3282,7 @@ function drawWorldInteractables(ctx, width, height, worldWidth, timestamp) {
 }
 
 function drawCollectible(ctx, object, isNearby, timestamp) {
+  drawEnergyVisionBeacon(ctx, object.x - 16, object.y - 16, 32, 32, timestamp);
   const details = collectibleTypeDetails[object.item.type];
   const bob = motionEnabled
     ? Math.sin(timestamp * 0.004 + object.item.id.length) * 3
@@ -3337,6 +3348,7 @@ function drawCollectible(ctx, object, isNearby, timestamp) {
 }
 
 function drawSecureStorage(ctx, object, isNearby, timestamp) {
+  drawEnergyVisionBeacon(ctx, object.x - 24, object.y - 34, 48, 68, timestamp);
   const unlocked = unlockedStorageAreaIds.has(object.area.id);
   const hasCard = collectedItemIds.has(object.area.requiredCard);
   const accent = unlocked ? "#78e7ae" : hasCard ? "#72e4f2" : "#ffd06d";
@@ -3406,6 +3418,7 @@ function drawCollectibleEffects(ctx) {
 
 function drawInteractiveStorageDoor(ctx, object, floorY, isNearby, timestamp) {
   const width = object.width;
+  drawEnergyVisionBeacon(ctx, object.x - width / 2, floorY - object.height, width, object.height, timestamp);
   const height = object.height;
   const left = object.x - width / 2;
   const top = floorY - height;
@@ -3453,6 +3466,52 @@ function drawInteractiveStorageDoor(ctx, object, floorY, isNearby, timestamp) {
 }
 
 function drawPlayer(ctx) {
+  const centerX = player.x + player.width / 2;
+  const centerY = player.y + player.height / 2;
+
+  if (isAbilityActive("movementBoost") && Math.abs(player.velocityX) > 20) {
+    ctx.save();
+    ctx.fillStyle = "rgba(111, 255, 233, 0.25)";
+    const trailDir = -Math.sign(player.velocityX);
+    for (let i = 1; i <= 3; i += 1) {
+      ctx.globalAlpha = 0.28 - i * 0.07;
+      ctx.fillRect(player.x + trailDir * i * 10, player.y + 4, player.width, player.height - 8);
+    }
+    ctx.restore();
+  }
+
+  if (isAbilityActive("frostProtection")) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(116, 214, 255, 0.85)";
+    ctx.fillStyle = "rgba(116, 214, 255, 0.14)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, Math.max(player.width, player.height) * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (isAbilityActive("coreStabilization")) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(111, 255, 180, 0.8)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, Math.max(player.width, player.height) * 0.86, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (emergencyCoolingFlash > 0) {
+    ctx.save();
+    ctx.fillStyle = `rgba(160, 235, 255, ${emergencyCoolingFlash * 0.22})`;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, 45 + (1 - emergencyCoolingFlash) * 90, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   const walking = player.grounded && Math.abs(player.velocityX) > 1;
   const walkCycle = walking ? Math.sin(player.animationTime * 11) : 0;
   const idleBob = motionEnabled && player.grounded && !walking
@@ -3605,10 +3664,12 @@ function approach(currentValue, targetValue, maximumChange) {
 }
 
 function updateHorizontalVelocity(body, direction, delta) {
-  const targetVelocity = direction * physicsConfig.maximumHorizontalSpeed;
-  const response = direction === 0
+  const speedMultiplier = isAbilityActive("movementBoost") ? 1.45 : 1;
+  const accelMultiplier = isAbilityActive("movementBoost") ? 1.35 : 1;
+  const targetVelocity = direction * physicsConfig.maximumHorizontalSpeed * speedMultiplier;
+  const response = (direction === 0
     ? physicsConfig.horizontalFriction
-    : physicsConfig.horizontalAcceleration;
+    : physicsConfig.horizontalAcceleration) * accelMultiplier;
 
   body.velocityX = approach(body.velocityX, targetVelocity, response * delta);
   if (direction === 0 && Math.abs(body.velocityX) < 0.5) body.velocityX = 0;
@@ -4094,6 +4155,13 @@ function handlePlayerKeyDown(event) {
   if (gamePaused) return;
   if (event.target instanceof Element
     && event.target.closest("button, a, input, select, textarea, [contenteditable='true']")) return;
+  for (const [abilityId, config] of Object.entries(ABILITY_CONFIG)) {
+    if (event.code === config.key || event.code === config.numpad) {
+      event.preventDefault();
+      if (!event.repeat) activateAbility(abilityId);
+      return;
+    }
+  }
   if (event.code === interactionKey) {
     event.preventDefault();
     if (!event.repeat) {
@@ -4123,6 +4191,7 @@ function animate(timestamp) {
   lastFrameTime = timestamp;
 
   if (levelActive && !gamePaused) {
+    updateAbilities(delta);
     updatePlayer(delta, bounds.width, bounds.height);
     updateSecuritySystem(delta, bounds.width, bounds.height, getLevelWorldWidth(bounds.width));
     updateCollectibleEffects(delta);
@@ -5672,3 +5741,180 @@ updateFullscreenControls();
 updateInventoryHud();
 updateContinueButton();
 if (motionEnabled) requestAnimationFrame(animate);
+
+
+// ============================================================================
+// Phase 29: Special Abilities and Power-ups
+// ============================================================================
+const ABILITY_CONFIG = {
+  frostProtection: {
+    key: "Digit1",
+    numpad: "Numpad1",
+    duration: 8,
+    cooldown: 22,
+    label: "FROST SHIELD",
+  },
+  energyVision: {
+    key: "Digit2",
+    numpad: "Numpad2",
+    duration: 10,
+    cooldown: 20,
+    label: "ENERGY VISION",
+  },
+  coreStabilization: {
+    key: "Digit3",
+    numpad: "Numpad3",
+    duration: 7,
+    cooldown: 24,
+    label: "CORE STABILIZE",
+  },
+  emergencyCooling: {
+    key: "Digit4",
+    numpad: "Numpad4",
+    duration: 0,
+    cooldown: 18,
+    label: "CRYO VENT",
+  },
+  movementBoost: {
+    key: "Digit5",
+    numpad: "Numpad5",
+    duration: 6,
+    cooldown: 16,
+    label: "SPEED BOOST",
+  },
+};
+
+const abilityState = Object.fromEntries(
+  Object.keys(ABILITY_CONFIG).map((id) => [
+    id,
+    { activeRemaining: 0, cooldownRemaining: 0 },
+  ])
+);
+
+let emergencyCoolingFlash = 0;
+
+function isAbilityActive(id) {
+  return Boolean(abilityState[id] && abilityState[id].activeRemaining > 0);
+}
+
+function resetAbilities() {
+  for (const id of Object.keys(abilityState)) {
+    abilityState[id].activeRemaining = 0;
+    abilityState[id].cooldownRemaining = 0;
+  }
+  emergencyCoolingFlash = 0;
+  updateAbilityHud();
+}
+
+function activateAbility(id) {
+  if (!levelActive || gamePaused) return false;
+  const config = ABILITY_CONFIG[id];
+  const state = abilityState[id];
+  if (!config || !state) return false;
+  if (state.activeRemaining > 0 || state.cooldownRemaining > 0) return false;
+
+  if (id === "emergencyCooling") {
+    const activeZones = typeof getActiveKilnZones === "function" ? getActiveKilnZones() : [];
+    for (const zone of activeZones) {
+      if (zone.current > zone.required) {
+        zone.current = Math.max(zone.required, zone.current - 35);
+      } else {
+        zone.current = approach(zone.current, zone.required, 20);
+      }
+      if (Math.abs(zone.current - zone.required) <= 6) {
+        zone.phase = "regulated";
+      }
+    }
+    emergencyCoolingFlash = 1;
+    if (typeof refreshKilnZoneReadouts === "function") refreshKilnZoneReadouts();
+    if (typeof updateHudTelemetry === "function") updateHudTelemetry();
+  } else {
+    state.activeRemaining = config.duration;
+  }
+
+  state.cooldownRemaining = config.cooldown;
+  if (typeof gameAudio !== "undefined" && typeof gameAudio.playSwitch === "function") {
+    gameAudio.playSwitch();
+  }
+  updateAbilityHud();
+  return true;
+}
+
+function updateAbilities(delta) {
+  if (emergencyCoolingFlash > 0) {
+    emergencyCoolingFlash = Math.max(0, emergencyCoolingFlash - delta * 1.8);
+  }
+  let changed = false;
+  for (const id of Object.keys(abilityState)) {
+    const state = abilityState[id];
+    if (state.activeRemaining > 0) {
+      state.activeRemaining = Math.max(0, state.activeRemaining - delta);
+      changed = true;
+    } else if (state.cooldownRemaining > 0) {
+      state.cooldownRemaining = Math.max(0, state.cooldownRemaining - delta);
+      changed = true;
+    }
+  }
+  if (changed) updateAbilityHud();
+}
+
+function updateAbilityHud() {
+  const bar = document.getElementById("ability-bar");
+  if (!bar) return;
+  const slots = bar.querySelectorAll(".ability-slot");
+  for (const slot of slots) {
+    const id = slot.dataset.ability;
+    const config = ABILITY_CONFIG[id];
+    const state = abilityState[id];
+    if (!config || !state) continue;
+
+    const timerEl = slot.querySelector(".ability-timer");
+    const fillEl = slot.querySelector(".ability-cooldown-fill");
+
+    if (state.activeRemaining > 0) {
+      slot.dataset.state = "active";
+      slot.disabled = true;
+      if (timerEl) timerEl.textContent = `${state.activeRemaining.toFixed(1)}s`;
+      if (fillEl) {
+        const pct = Math.min(100, (state.activeRemaining / config.duration) * 100);
+        fillEl.style.width = `${pct}%`;
+      }
+    } else if (state.cooldownRemaining > 0) {
+      slot.dataset.state = "cooldown";
+      slot.disabled = true;
+      if (timerEl) timerEl.textContent = `${Math.ceil(state.cooldownRemaining)}s`;
+      if (fillEl) {
+        const pct = Math.min(100, (state.cooldownRemaining / config.cooldown) * 100);
+        fillEl.style.width = `${pct}%`;
+      }
+    } else {
+      delete slot.dataset.state;
+      slot.disabled = false;
+      if (timerEl) timerEl.textContent = "READY";
+      if (fillEl) fillEl.style.width = "0%";
+    }
+  }
+}
+
+function drawEnergyVisionBeacon(ctx, x, y, width, height, timestamp) {
+  if (!isAbilityActive("energyVision")) return;
+  const pulse = 0.55 + 0.45 * Math.sin((timestamp || 0) * 0.008);
+  ctx.save();
+  ctx.strokeStyle = `rgba(111, 255, 233, ${0.45 + pulse * 0.45})`;
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([6, 4]);
+  ctx.strokeRect(x - 6, y - 6, width + 12, height + 12);
+  ctx.setLineDash([]);
+  ctx.fillStyle = `rgba(111, 255, 233, ${0.12 + pulse * 0.12})`;
+  ctx.fillRect(x - 4, y - 4, width + 8, height + 8);
+  ctx.restore();
+}
+
+const abilityBarEl = document.getElementById("ability-bar");
+if (abilityBarEl) {
+  abilityBarEl.addEventListener("click", (event) => {
+    const slot = event.target.closest(".ability-slot");
+    if (!slot || slot.disabled) return;
+    activateAbility(slot.dataset.ability);
+  });
+}
